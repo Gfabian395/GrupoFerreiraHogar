@@ -123,9 +123,9 @@ const getDefaultFicha = (categoriaId) => {
   return keysPredeterminadas.map((label) => ({ label, value: "" }));
 };
 
-const createEmptyColor = () => ({
-  nombre: "",
-  colorHex: "#ffffff",
+const createEmptyColor = (nombreInicial = "", colorHexInicial = "#ffffff") => ({
+  nombre: nombreInicial,
+  colorHex: colorHexInicial,
   image: "",
   stock4320: 0,
   stock4034: 0,
@@ -144,7 +144,7 @@ const createEmptyModel = (categoriaId) => ({
   stock4034: 0,
   stock2440: 0,
   fichaTecnica: getDefaultFicha(categoriaId),
-  colores: [],
+  colores: [createEmptyColor("Blanco", "#ffffff")],
 });
 
 const parsearFichaTecnica = (fichaRaw, categoriaId) => {
@@ -346,7 +346,7 @@ export default function AddProduct({ onClose, onSave, categoriaId, producto }) {
     setModelos((prev) => {
       const copia = [...prev];
       const coloresActuales = [...(copia[mIdx].colores || [])];
-      coloresActuales.push(createEmptyColor());
+      coloresActuales.push(createEmptyColor("Blanco", "#ffffff"));
       copia[mIdx] = { ...copia[mIdx], colores: coloresActuales };
       return copia;
     });
@@ -511,8 +511,8 @@ export default function AddProduct({ onClose, onSave, categoriaId, producto }) {
               ? m.colores
               : [
                   {
-                    nombre: "Único",
-                    colorHex: "",
+                    nombre: "Blanco",
+                    colorHex: "#ffffff",
                     image: "",
                     stock4320: m.stock4320,
                     stock4034: m.stock4034,
