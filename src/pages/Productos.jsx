@@ -1,17 +1,52 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams, useLocation } from "react-router-dom";
-import { collection, getDocs, addDoc, doc, setDoc, deleteDoc, getDoc, serverTimestamp } from "firebase/firestore";
+import {
+  collection,
+  getDocs,
+  addDoc,
+  doc,
+  setDoc,
+  deleteDoc,
+  getDoc,
+  serverTimestamp,
+} from "firebase/firestore";
 import { auth, db } from "../firebase/firebaseConfig";
 import ProductCard from "../components/ProductCard";
 import ComboCard from "../components/ComboCard";
 import AddProduct from "../components/AddProduct";
 import AddCombo from "../components/AddCombo";
-import jsPDF from "jspdf";
 import QRCode from "qrcode";
 import styles from "../styles/Productos.module.css";
 import { Loader } from "../components/Loader";
 import Drop from "../components/Drop";
 import Cuotas from "../components/Cuotas";
+
+function sumarMapaStock(stockObj) {
+  if (!stockObj || typeof stockObj !== "object") return 0;
+  return Object.values(stockObj).reduce(
+    (acc, cant) => acc + Number(cant || 0),
+    0
+  );
+}
+
+function calcularStockVariante(variante) {
+  if (!variante) return 0;
+  if (Array.isArray(variante.colores) && variante.colores.length > 0) {
+    return variante.colores.reduce(
+      (acc, col) => acc + sumarMapaStock(col?.stock),
+      0
+    );
+  }
+  return sumarMapaStock(variante.stock);
+}
+
+function calcularStockTotalProducto(producto) {
+  const variantes = Array.isArray(producto?.variantes) ? producto.variantes : [];
+  return variantes.reduce(
+    (total, variante) => total + calcularStockVariante(variante),
+    0
+  );
+}
 
 export const Productos = () => {
   const { categoriaId } = useParams();
@@ -29,7 +64,6 @@ export const Productos = () => {
   const [showSinStock, setShowSinStock] = useState(false);
   const isJefe = role === "jefe";
   const isEncargado = role === "encargado";
-  const canUseCalculator = isJefe || isEncargado || role === "vendedor";
   const canAddOrEdit = isJefe || isEncargado;
   const canDelete = isJefe;
   const [ordenPrecio, setOrdenPrecio] = useState("ninguno");
@@ -53,9 +87,13 @@ export const Productos = () => {
 
     if (!targetId) return;
 
-    // Si el producto buscado no está visible porque no hay stock y el filtro está apagado, lo encendemos
-    const estaVisible = productosFiltrados.some((p) => p.id === targetId);
-    if (!estaVisible && !showSinStock) {
+    const prodObjetivo = productos.find((p) => p.id === targetId);
+    const sinStockObjetivo =
+      prodObjetivo &&
+      prodObjetivo.type !== "combo" &&
+      calcularStockTotalProducto(prodObjetivo) <= 0;
+
+    if (sinStockObjetivo && !showSinStock) {
       setShowSinStock(true);
       return;
     }
@@ -64,15 +102,14 @@ export const Productos = () => {
     const maxAttempts = 20;
 
     const executeScroll = () => {
-      const element = itemRefs.current[targetId] || document.getElementById(`prod-${targetId}`);
+      const element =
+        itemRefs.current[targetId] ||
+        document.getElementById(`prod-${targetId}`);
 
       if (element) {
         element.scrollIntoView({ behavior: "smooth", block: "center" });
-
-        // APLICA EL EFECTO NEÓN DE RESALTADO
         element.classList.add(styles.highlightCard);
 
-        // Remueve el resplandor tras 3 segundos
         setTimeout(() => {
           element.classList.remove(styles.highlightCard);
         }, 3000);
@@ -92,7 +129,6 @@ export const Productos = () => {
   /* ===============================
      ATAJOS DE TECLADO
   =============================== */
-
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (!canAddOrEdit) return;
@@ -125,7 +161,6 @@ export const Productos = () => {
         setSelectorOpen(false);
         setAddType("combo");
         setAddOpen(true);
-        return;
       }
     };
 
@@ -136,7 +171,6 @@ export const Productos = () => {
   /* ===============================
      OBTENER ROL
   =============================== */
-
   useEffect(() => {
     const fetchRole = async () => {
       try {
@@ -166,13 +200,12 @@ export const Productos = () => {
   /* ===============================
      OBTENER PRODUCTOS
   =============================== */
-
   const fetchProductos = async () => {
     if (!categoriaId) return;
 
     try {
-      const ref = collection(db, "categorias", categoriaId, "productos");
-      const snap = await getDocs(ref);
+      const refProd = collection(db, "categorias", categoriaId, "productos");
+      const snap = await getDocs(refProd);
 
       const dataOrdenada = snap.docs
         .map((d) => ({
@@ -200,8 +233,8 @@ export const Productos = () => {
   useEffect(() => {
     const fetchCategoria = async () => {
       try {
-        const ref = doc(db, "categorias", categoriaId);
-        const snap = await getDoc(ref);
+        const refCat = doc(db, "categorias", categoriaId);
+        const snap = await getDoc(refCat);
 
         if (snap.exists()) {
           setCategoriaNombre(snap.data().name || "categoria");
@@ -217,7 +250,6 @@ export const Productos = () => {
   /* ===============================
      FILTRO DE PRODUCTOS
   =============================== */
-
   const productosFiltrados = productos.filter((p) => {
     const coincideBusqueda = (p.name || "")
       .toLowerCase()
@@ -227,15 +259,7 @@ export const Productos = () => {
       return coincideBusqueda;
     }
 
-    const totalStock = (p.variantes || []).reduce((total, variante) => {
-      const stockVariante = Object.values(variante?.stock || {}).reduce(
-        (a, b) => a + Number(b || 0),
-        0
-      );
-
-      return total + stockVariante;
-    }, 0);
-
+    const totalStock = calcularStockTotalProducto(p);
     const tieneStock = totalStock > 0;
     const esInvitado = role === "invitado";
 
@@ -253,7 +277,6 @@ export const Productos = () => {
   /* ===============================
       FILTRO Y ORDEN DE PRODUCTOS
    =============================== */
-
   const getPrecioParaOrdenar = (item, orden) => {
     const precios = (item.variantes || []).map((v) => Number(v.price || 0));
 
@@ -287,7 +310,6 @@ export const Productos = () => {
   /* ===============================
      NOTIFICACIONES
   =============================== */
-
   const sendNotification = async (action, detail = {}) => {
     try {
       const user = auth.currentUser;
@@ -295,9 +317,7 @@ export const Productos = () => {
 
       const snap = await getDoc(doc(db, "usuarios", user.uid));
 
-      const userName = snap.exists()
-        ? snap.data().nombre
-        : "Desconocido";
+      const userName = snap.exists() ? snap.data().nombre : "Desconocido";
 
       await addDoc(collection(db, "notificaciones"), {
         userId: user.uid,
@@ -315,16 +335,15 @@ export const Productos = () => {
   /* ===============================
      ELIMINAR PRODUCTO
   =============================== */
-
   const handleDelete = async (id, nombre) => {
     if (!canDelete) return;
 
     if (!window.confirm(`¿Eliminar ${nombre}?`)) return;
 
     try {
-      const ref = doc(db, "categorias", categoriaId, "productos", id);
+      const refProd = doc(db, "categorias", categoriaId, "productos", id);
 
-      await deleteDoc(ref);
+      await deleteDoc(refProd);
 
       await sendNotification("eliminó producto", {
         tipo: "eliminado",
@@ -340,13 +359,12 @@ export const Productos = () => {
   /* ===============================
      AGREGAR / EDITAR PRODUCTO
   =============================== */
-
   const handleAddProduct = async (productoNuevo) => {
     if (!canAddOrEdit) return;
 
     try {
       if (productoEditando) {
-        const ref = doc(
+        const refProd = doc(
           db,
           "categorias",
           categoriaId,
@@ -354,7 +372,7 @@ export const Productos = () => {
           productoEditando.id
         );
 
-        await setDoc(ref, productoNuevo, { merge: true });
+        await setDoc(refProd, productoNuevo, { merge: true });
       } else {
         await addDoc(
           collection(db, "categorias", categoriaId, "productos"),
@@ -379,7 +397,6 @@ export const Productos = () => {
   /* ===============================
      AGREGAR COMBO
   =============================== */
-
   const handleAddCombo = async (comboNuevo) => {
     if (!canAddOrEdit) return;
 
@@ -405,7 +422,6 @@ export const Productos = () => {
   /* ===============================
      EDITAR PRODUCTO
   =============================== */
-
   const handleEditProduct = (producto) => {
     setProductoEditando(producto);
     setAddType("product");
@@ -413,7 +429,9 @@ export const Productos = () => {
   };
 
   const handleIncreasePrices = async () => {
-    const porcentajeInput = prompt("¿Qué porcentaje querés aumentar? (ej: 10 para 10%)");
+    const porcentajeInput = prompt(
+      "¿Qué porcentaje querés aumentar? (ej: 10 para 10%)"
+    );
 
     if (!porcentajeInput) return;
 
@@ -424,11 +442,16 @@ export const Productos = () => {
       return;
     }
 
-    if (!window.confirm(`¿Aumentar precios un ${porcentaje}% y redondear a múltiplos de 1000?`)) return;
+    if (
+      !window.confirm(
+        `¿Aumentar precios un ${porcentaje}% y redondear a múltiplos de 1000?`
+      )
+    )
+      return;
 
     try {
-      const ref = collection(db, "categorias", categoriaId, "productos");
-      const snap = await getDocs(ref);
+      const refProd = collection(db, "categorias", categoriaId, "productos");
+      const snap = await getDocs(refProd);
 
       const updates = snap.docs.map((d) => {
         const data = d.data();
@@ -437,9 +460,7 @@ export const Productos = () => {
 
         const nuevasVariantes = data.variantes.map((v) => {
           const precio = Number(v.price || 0);
-
           const precioAumentado = precio * (1 + porcentaje / 100);
-
           const nuevoPrecio = Math.ceil(precioAumentado / 1000) * 1000;
 
           return {
@@ -459,14 +480,15 @@ export const Productos = () => {
 
       alert("Precios aumentados correctamente");
       await fetchProductos();
-
     } catch (error) {
       console.error(error);
     }
   };
 
   const handleDecreasePrices = async () => {
-    const porcentajeInput = prompt("¿Qué porcentaje querés bajar? (ej: 10 para 10%)");
+    const porcentajeInput = prompt(
+      "¿Qué porcentaje querés bajar? (ej: 10 para 10%)"
+    );
 
     if (!porcentajeInput) return;
 
@@ -477,11 +499,16 @@ export const Productos = () => {
       return;
     }
 
-    if (!window.confirm(`¿Bajar precios un ${porcentaje}% y redondear al múltiplo inferior de 1000?`)) return;
+    if (
+      !window.confirm(
+        `¿Bajar precios un ${porcentaje}% y redondear al múltiplo inferior de 1000?`
+      )
+    )
+      return;
 
     try {
-      const ref = collection(db, "categorias", categoriaId, "productos");
-      const snap = await getDocs(ref);
+      const refProd = collection(db, "categorias", categoriaId, "productos");
+      const snap = await getDocs(refProd);
 
       const updates = snap.docs.map((d) => {
         const data = d.data();
@@ -490,9 +517,7 @@ export const Productos = () => {
 
         const nuevasVariantes = data.variantes.map((v) => {
           const precio = Number(v.price || 0);
-
           const precioReducido = precio * (1 - porcentaje / 100);
-
           const nuevoPrecio = Math.floor(precioReducido / 1000) * 1000;
 
           return {
@@ -512,7 +537,6 @@ export const Productos = () => {
 
       alert("Precios reducidos correctamente");
       await fetchProductos();
-
     } catch (error) {
       console.error(error);
     }
@@ -521,7 +545,6 @@ export const Productos = () => {
   /* ===============================
      GENERACIÓN DE QR Y SELECCIÓN
   =============================== */
-
   const openQRSelector = () => {
     setQrModalOpen(true);
   };
@@ -553,36 +576,33 @@ export const Productos = () => {
     }
   };
 
-const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */) => {
+  const handleGenerateQR = async (
+    selectedVariantIds = [],
+    itemsPerPage = 6
+  ) => {
     try {
-      const ref = collection(db, "categorias", categoriaId, "productos");
-      const snap = await getDocs(ref);
+      const refProd = collection(db, "categorias", categoriaId, "productos");
+      const snap = await getDocs(refProd);
 
-      // Mapeo de layouts según la cantidad elegida por página
       const layouts = {
-        2: { cols: 1, height: '132mm', qrHeight: '45mm' },
-        4: { cols: 2, height: '132mm', qrHeight: '40mm' },
-        6: { cols: 3, height: '130mm', qrHeight: '38mm' },
-        8: { cols: 2, height: '65mm', qrHeight: '26mm' },
-        9: { cols: 3, height: '86mm', qrHeight: '28mm' },
-        12: { cols: 3, height: '65mm', qrHeight: '24mm' },
+        2: { cols: 1, height: "132mm", qrHeight: "45mm" },
+        4: { cols: 2, height: "132mm", qrHeight: "40mm" },
+        6: { cols: 3, height: "130mm", qrHeight: "38mm" },
+        8: { cols: 2, height: "65mm", qrHeight: "26mm" },
+        9: { cols: 3, height: "86mm", qrHeight: "28mm" },
+        12: { cols: 3, height: "65mm", qrHeight: "24mm" },
       };
 
       const currentLayout = layouts[itemsPerPage] || layouts[6];
 
-      // =========================================================================
-      // Detección Universal de Base URL (Desarrollo Wi-Fi Local & Producción)
-      // =========================================================================
-      const isLocalhost = 
-        window.location.hostname === "localhost" || 
+      const isLocalhost =
+        window.location.hostname === "localhost" ||
         window.location.hostname === "127.0.0.1";
 
       let baseUrl = window.location.origin;
 
       if (isLocalhost) {
-        // En desarrollo local, intentamos usar la IP desde la que estás accediendo
-        // Si accediste como localhost, podés colocar tu IP local Wi-Fi o usar la detección de red
-        const ipLocal = "192.168.0.15"; // 👈 Si accedés desde localhost, cambiá esto por la IP actual de tu PC
+        const ipLocal = "192.168.0.15";
         const puerto = window.location.port ? `:${window.location.port}` : "";
         baseUrl = `${window.location.protocol}//${ipLocal}${puerto}`;
       }
@@ -742,30 +762,34 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
       for (const d of snap.docs) {
         const data = d.data();
 
-        // 1. SI ES COMBO
         if (data.type === "combo") {
           const comboKey = `combo_${d.id}`;
 
-          if (selectedVariantIds.length > 0 && !selectedVariantIds.includes(comboKey)) {
+          if (
+            selectedVariantIds.length > 0 &&
+            !selectedVariantIds.includes(comboKey)
+          ) {
             continue;
           }
 
-          // RUTA COMBO
           const url = `${baseUrl}/categoria/${categoriaId}/combo/${d.id}`;
           const qr = await QRCode.toDataURL(url);
           const imageUrl = data.image || data.imagen || data.img || "";
 
           html += `
 <div class="item">
-  ${imageUrl
+  ${
+    imageUrl
       ? `<div class="img-container"><img class="product-img" src="${imageUrl}" /></div>`
       : `<div class="img-container" style="color: #94a3b8; font-size: 10px;">Sin foto</div>`
-    }
+  }
 
   <div class="meta-info">
     <h3>${data.name || data.nombre}</h3>
     <div class="attr" style="color: #0284c7; font-weight: 600;">Combo / Set</div>
-    <div class="price">$${Number(data.price || data.precio || 0).toLocaleString('es-AR')}</div>
+    <div class="price">$${Number(
+      data.price || data.precio || 0
+    ).toLocaleString("es-AR")}</div>
   </div>
 
   <div class="qr-wrapper">
@@ -778,42 +802,51 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
           continue;
         }
 
-        // 2. SI ES PRODUCTO CON VARIANTES
         if (!data.variantes) continue;
 
         for (const [index, variante] of data.variantes.entries()) {
           const variantKey = `${d.id}_${index}`;
 
-          if (selectedVariantIds.length > 0 && !selectedVariantIds.includes(variantKey)) {
+          if (
+            selectedVariantIds.length > 0 &&
+            !selectedVariantIds.includes(variantKey)
+          ) {
             continue;
           }
 
-          const totalStockVariante = Object.values(variante?.stock || {}).reduce(
-            (total, cantidad) => total + Number(cantidad || 0),
-            0
-          );
+          const totalStockVariante = calcularStockVariante(variante);
 
           if (totalStockVariante <= 0 || variante.disponible === false) {
             continue;
           }
 
-          // RUTA PRODUCTO INDIVIDUAL
           const url = `${baseUrl}/producto/${categoriaId}/${d.id}?v=${index}`;
           const qr = await QRCode.toDataURL(url);
 
-          const imageUrl = variante.image || variante.imagen || variante.img || data.image || data.imagen || "";
+          const imageUrl =
+            variante.image ||
+            variante.imagen ||
+            variante.img ||
+            data.image ||
+            data.imagen ||
+            "";
 
           html += `
         <div class="item">
-          ${imageUrl
+          ${
+            imageUrl
               ? `<div class="img-container"><img class="product-img" src="${imageUrl}" /></div>`
               : `<div class="img-container" style="color: #94a3b8; font-size: 10px;">Sin foto</div>`
-            }
+          }
 
           <div class="meta-info">
             <h3>${data.name || data.nombre}</h3>
-            <div class="attr">${variante.attr || variante.nombre || "Estándar"}</div>
-            <div class="price">$${Number(variante.price || variante.precio || 0).toLocaleString('es-AR')}</div>
+            <div class="attr">${
+              variante.modelo || variante.attr || variante.nombre || "Estándar"
+            }</div>
+            <div class="price">$${Number(
+              variante.price || variante.precio || 0
+            ).toLocaleString("es-AR")}</div>
           </div>
 
           <div class="qr-wrapper">
@@ -844,7 +877,6 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
       const win = window.open("", "_blank");
       win.document.write(html);
       win.document.close();
-
     } catch (error) {
       console.error("Error generando PDF de QR:", error);
     }
@@ -854,8 +886,8 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
     try {
       setDownloadingPDF(true);
 
-      const ref = collection(db, "categorias", categoriaId, "productos");
-      const snap = await getDocs(ref);
+      const refProd = collection(db, "categorias", categoriaId, "productos");
+      const snap = await getDocs(refProd);
 
       let html = `
     <html>
@@ -928,19 +960,15 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
     `;
 
       for (const d of snap.docs) {
-
         const data = d.data();
         const variantes = data.variantes || [null];
 
         for (const variante of variantes) {
-
           const imageUrl =
-            variante?.image ||
-            data.image ||
-            "https://via.placeholder.com/150";
+            variante?.image || data.image || "https://via.placeholder.com/150";
 
           const nombre = variante
-            ? `${data.name} ${variante.attr || ""}`
+            ? `${data.name} ${variante.modelo || variante.attr || ""}`
             : data.name;
 
           html += `
@@ -987,7 +1015,6 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
       const win = window.open("", "_blank");
       win.document.write(html);
       win.document.close();
-
     } catch (error) {
       console.error(error);
     } finally {
@@ -1001,12 +1028,17 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
   const handleDeleteSinStockMasivo = async () => {
     if (!canDelete) return;
 
-    if (!window.confirm("¿Estás seguro de eliminar permanentemente todos los productos que tengan stock 0 en todas las sucursales?")) return;
+    if (
+      !window.confirm(
+        "¿Estás seguro de eliminar permanentemente todos los productos que tengan stock 0 en todas las sucursales?"
+      )
+    )
+      return;
 
     try {
       setLoading(true);
-      const ref = collection(db, "categorias", categoriaId, "productos");
-      const snap = await getDocs(ref);
+      const refProd = collection(db, "categorias", categoriaId, "productos");
+      const snap = await getDocs(refProd);
 
       let countEliminados = 0;
 
@@ -1015,19 +1047,17 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
 
         if (data.type === "combo") return;
 
-        const variantes = data.variantes || [];
+        const totalStockDoc = calcularStockTotalProducto(data);
 
-        const sinStockEnAbsoluto = variantes.length === 0 || variantes.every((v) => {
-          const stockTotalVariante = Object.values(v?.stock || {}).reduce(
-            (total, cantidad) => total + Number(cantidad || 0),
-            0
-          );
-          return stockTotalVariante <= 0;
-        });
-
-        if (sinStockEnAbsoluto) {
+        if (totalStockDoc <= 0) {
           countEliminados++;
-          const docRef = doc(db, "categorias", categoriaId, "productos", documento.id);
+          const docRef = doc(
+            db,
+            "categorias",
+            categoriaId,
+            "productos",
+            documento.id
+          );
           return deleteDoc(docRef);
         }
       });
@@ -1062,14 +1092,12 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
 
   return (
     <div className={styles.container}>
-      {
-        downloadingPDF && (
-          <div className={styles.downloadOverlay}>
-            <Loader />
-            <p className={styles.downloadText}>Descargando PDF...</p>
-          </div>
-        )
-      }
+      {downloadingPDF && (
+        <div className={styles.downloadOverlay}>
+          <Loader />
+          <p className={styles.downloadText}>Descargando PDF...</p>
+        </div>
+      )}
       <div className={styles.searchWrapper}>
         <input
           type="text"
@@ -1102,14 +1130,24 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
           💰 Mayor a menor
         </button>
 
-        {/* 📊 Contador exclusivo para el Jefe */}
         {isJefe && (
-          <div style={{ display: "inline-flex", alignItems: "center", padding: "0 8px", fontSize: "13px", fontWeight: "600", color: "#334155", background: "#f1f5f9", borderRadius: "6px", border: "1px solid #cbd5e1" }}>
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              padding: "0 8px",
+              fontSize: "13px",
+              fontWeight: "600",
+              color: "#334155",
+              background: "#f1f5f9",
+              borderRadius: "6px",
+              border: "1px solid #cbd5e1",
+            }}
+          >
             Prod: {totalProductosCount} | Var: {totalVariantesCount}
           </div>
         )}
 
-        {/* 🗑️ Botón exclusivo para Jefes */}
         {canDelete && (
           <button
             style={{ backgroundColor: "#ef4444", color: "white" }}
@@ -1142,9 +1180,9 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
                     onDeleteCombo={
                       canDelete
                         ? (deletedId) =>
-                          setProductos((prev) =>
-                            prev.filter((p) => p.id !== deletedId)
-                          )
+                            setProductos((prev) =>
+                              prev.filter((p) => p.id !== deletedId)
+                            )
                         : null
                     }
                   />
@@ -1164,9 +1202,7 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
                   userRole={role}
                   onEdit={canAddOrEdit ? () => handleEditProduct(item) : null}
                   onDelete={
-                    canDelete
-                      ? () => handleDelete(item.id, item.name)
-                      : null
+                    canDelete ? () => handleDelete(item.id, item.name) : null
                   }
                 />
               </div>
@@ -1175,17 +1211,25 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
         </div>
       )}
 
-      {/* MODAL DE SELECCIÓN SEPARADO: PRODUCTOS Y COMBOS */}
       {qrModalOpen && (
         <div className={styles.overlay} onClick={() => setQrModalOpen(false)}>
           <div
             className={styles.selector}
-            style={{ maxWidth: "550px", width: "90%", maxHeight: "80vh", overflowY: "auto", textAlign: "left" }}
+            style={{
+              maxWidth: "550px",
+              width: "90%",
+              maxHeight: "80vh",
+              overflowY: "auto",
+              textAlign: "left",
+            }}
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 style={{ margin: "0 0 10px 0" }}>Seleccionar Productos para QR</h3>
+            <h3 style={{ margin: "0 0 10px 0" }}>
+              Seleccionar Productos para QR
+            </h3>
             <p style={{ fontSize: "13px", color: "#64748b", margin: "0 0 15px 0" }}>
-              Marque las variantes y combos que desea incluir en el catálogo de códigos QR.
+              Marque las variantes y combos que desea incluir en el catálogo de
+              códigos QR.
             </p>
 
             <div style={{ display: "flex", gap: "10px", marginBottom: "15px" }}>
@@ -1194,75 +1238,180 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
                 onClick={toggleSelectAllVariants}
                 style={{ fontSize: "12px", padding: "6px 12px" }}
               >
-                {selectedVariants.length > 0 ? "Deseleccionar todo" : "Seleccionar todo"}
+                {selectedVariants.length > 0
+                  ? "Deseleccionar todo"
+                  : "Seleccionar todo"}
               </button>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "15px", maxHeight: "380px", overflowY: "auto", paddingRight: "5px" }}>
-
-              {/* SECCIÓN 1: PRODUCTOS Y SUS VARIANTES */}
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "15px",
+                maxHeight: "380px",
+                overflowY: "auto",
+                paddingRight: "5px",
+              }}
+            >
               <div>
-                <h4 style={{ margin: "0 0 8px 0", color: "#0284c7", fontSize: "14px", borderBottom: "1px solid #bae6fd", paddingBottom: "4px" }}>
+                <h4
+                  style={{
+                    margin: "0 0 8px 0",
+                    color: "#0284c7",
+                    fontSize: "14px",
+                    borderBottom: "1px solid #bae6fd",
+                    paddingBottom: "4px",
+                  }}
+                >
                   📦 Productos Individuales
                 </h4>
-                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                  {productos.filter((p) => p.type !== "combo").map((prod) => {
-                    if (!prod.variantes) return null;
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "10px",
+                  }}
+                >
+                  {productos
+                    .filter((p) => p.type !== "combo")
+                    .map((prod) => {
+                      if (!prod.variantes) return null;
 
-                    return (
-                      <div key={prod.id} style={{ borderBottom: "1px dashed #e2e8f0", paddingBottom: "8px" }}>
-                        <strong style={{ fontSize: "13px" }}>{prod.name}</strong>
-                        <div style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "4px", paddingLeft: "10px" }}>
-                          {prod.variantes.map((v, idx) => {
-                            const variantKey = `${prod.id}_${idx}`;
-                            const isChecked = selectedVariants.includes(variantKey);
+                      return (
+                        <div
+                          key={prod.id}
+                          style={{
+                            borderBottom: "1px dashed #e2e8f0",
+                            paddingBottom: "8px",
+                          }}
+                        >
+                          <strong style={{ fontSize: "13px" }}>
+                            {prod.name}
+                          </strong>
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "4px",
+                              marginTop: "4px",
+                              paddingLeft: "10px",
+                            }}
+                          >
+                            {prod.variantes.map((v, idx) => {
+                              const variantKey = `${prod.id}_${idx}`;
+                              const isChecked =
+                                selectedVariants.includes(variantKey);
 
-                            return (
-                              <label key={variantKey} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", cursor: "pointer" }}>
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() => toggleSelectVariant(variantKey)}
-                                />
-                                <span>{v.attr || "Estándar"} - ${Number(v.price || 0).toLocaleString('es-AR')}</span>
-                              </label>
-                            );
-                          })}
+                              return (
+                                <label
+                                  key={variantKey}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "8px",
+                                    fontSize: "12px",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() =>
+                                      toggleSelectVariant(variantKey)
+                                    }
+                                  />
+                                  <span>
+                                    {v.modelo || v.attr || "Estándar"} - $
+                                    {Number(v.price || 0).toLocaleString(
+                                      "es-AR"
+                                    )}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               </div>
 
-              {/* SECCIÓN 2: COMBOS / SETS */}
               <div>
-                <h4 style={{ margin: "10px 0 8px 0", color: "#0d9488", fontSize: "14px", borderBottom: "1px solid #99f6e4", paddingBottom: "4px" }}>
+                <h4
+                  style={{
+                    margin: "10px 0 8px 0",
+                    color: "#0d9488",
+                    fontSize: "14px",
+                    borderBottom: "1px solid #99f6e4",
+                    paddingBottom: "4px",
+                  }}
+                >
                   🎁 Combos / Sets
                 </h4>
-                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                  {productos.filter((p) => p.type === "combo").map((combo) => {
-                    const comboKey = `combo_${combo.id}`;
-                    const isChecked = selectedVariants.includes(comboKey);
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                  }}
+                >
+                  {productos
+                    .filter((p) => p.type === "combo")
+                    .map((combo) => {
+                      const comboKey = `combo_${combo.id}`;
+                      const isChecked = selectedVariants.includes(comboKey);
 
-                    return (
-                      <label key={comboKey} style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", cursor: "pointer", background: "#f0fdf4", padding: "6px", borderRadius: "4px", border: "1px solid #dcfce7" }}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleSelectVariant(comboKey)}
-                        />
-                        <span style={{ fontWeight: "600" }}>{combo.name || combo.nombre}</span>
-                        <span style={{ color: "#059669", fontSize: "12px", marginLeft: "auto" }}>${Number(combo.price || combo.precio || 0).toLocaleString('es-AR')}</span>
-                      </label>
-                    );
-                  })}
+                      return (
+                        <label
+                          key={comboKey}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            fontSize: "13px",
+                            cursor: "pointer",
+                            background: "#f0fdf4",
+                            padding: "6px",
+                            borderRadius: "4px",
+                            border: "1px solid #dcfce7",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectVariant(comboKey)}
+                          />
+                          <span style={{ fontWeight: "600" }}>
+                            {combo.name || combo.nombre}
+                          </span>
+                          <span
+                            style={{
+                              color: "#059669",
+                              fontSize: "12px",
+                              marginLeft: "auto",
+                            }}
+                          >
+                            $
+                            {Number(
+                              combo.price || combo.precio || 0
+                            ).toLocaleString("es-AR")}
+                          </span>
+                        </label>
+                      );
+                    })}
                 </div>
               </div>
-
             </div>
 
-            <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "20px" }}>
+            <div
+              style={{
+                display: "flex",
+                gap: "10px",
+                justifyContent: "flex-end",
+                marginTop: "20px",
+              }}
+            >
               <button
                 type="button"
                 onClick={() => setQrModalOpen(false)}
@@ -1279,7 +1428,11 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
                 }}
                 style={{ background: "#00b4d8", color: "#ffffff" }}
               >
-                Imprimir QR ({selectedVariants.length === 0 ? "Todos" : selectedVariants.length})
+                Imprimir QR (
+                {selectedVariants.length === 0
+                  ? "Todos"
+                  : selectedVariants.length}
+                )
               </button>
             </div>
           </div>
@@ -1349,7 +1502,7 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
           className={styles.calculatorFab}
           onClick={() => setShowCalculator(true)}
         >
-          <i className='bx bxs-calculator'></i>
+          <i className="bx bxs-calculator"></i>
         </button>
       )}
 
@@ -1379,14 +1532,12 @@ const handleGenerateQR = async (selectedVariantIds = [], itemsPerPage /* = 6 */)
       {(isJefe || isEncargado || role === "vendedor") && (
         <Drop
           userRole={role}
-
-          onPDFStock={(isJefe || isEncargado) ? handlePDFStock : null}
-          onGenerateQR={(isJefe || isEncargado) ? openQRSelector : null}
+          onPDFStock={isJefe || isEncargado ? handlePDFStock : null}
+          onGenerateQR={isJefe || isEncargado ? openQRSelector : null}
           onIncreasePrices={isJefe ? handleIncreasePrices : null}
           onDecreasePrices={isJefe ? handleDecreasePrices : null}
-
           showSinStock={showSinStock}
-          onToggleSinStock={() => setShowSinStock(prev => !prev)}
+          onToggleSinStock={() => setShowSinStock((prev) => !prev)}
         />
       )}
     </div>

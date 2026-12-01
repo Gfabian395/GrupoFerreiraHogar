@@ -22,6 +22,93 @@ function formatCssColor(color) {
   return str;
 }
 
+function normalizarStock(stockRaw) {
+  return {
+    "Los Andes 4320": Number(stockRaw?.["Los Andes 4320"] ?? 0),
+    "Los Andes 4034": Number(stockRaw?.["Los Andes 4034"] ?? 0),
+    "Jofre 2440": Number(stockRaw?.["Jofre 2440"] ?? stockRaw?.["Mosconi"] ?? 0),
+  };
+}
+
+function normalizarVariantesProducto(producto) {
+  const listaRaw = Array.isArray(producto?.variantes) ? producto.variantes : [];
+  if (listaRaw.length === 0) return [];
+
+  const esEstructuraAnidada = listaRaw.some((v) => Array.isArray(v.colores));
+
+  if (esEstructuraAnidada) {
+    const resultado = [];
+
+    listaRaw.forEach((mod, modIdx) => {
+      const nombreModelo = String(mod.modelo || mod.attr || `Modelo ${modIdx + 1}`).trim();
+      const fichaModelo = Array.isArray(mod.fichaTecnica) ? mod.fichaTecnica : [];
+      const coloresLista = Array.isArray(mod.colores) && mod.colores.length > 0
+        ? mod.colores
+        : [
+            {
+              nombre: "Único",
+              colorHex: "",
+              image: mod.image || "",
+              stock: mod.stock || {},
+            },
+          ];
+
+      // Entrada base del modelo (informativa para la fila de modelo)
+      resultado.push({
+        attr: nombreModelo,
+        modelo: nombreModelo,
+        modeloPadre: nombreModelo,
+        tipoVariante: "modelo",
+        price: Number(mod.price || 0),
+        priceJuego: mod.priceJuego ?? null,
+        unidadesPorJuego: mod.unidadesPorJuego ?? null,
+        fichaTecnica: fichaModelo,
+        image: mod.image || "",
+        colorHex: "",
+        stock: { "Los Andes 4320": 0, "Los Andes 4034": 0, "Jofre 2440": 0 },
+      });
+
+      // Entradas seleccionables por cada color dentro del modelo
+      coloresLista.forEach((col) => {
+        const nombreColor = String(col.nombre || col.attr || "Único").trim();
+        const etiquetaCompleta =
+          nombreColor.toLowerCase() === "único" || nombreColor.toLowerCase() === "unico"
+            ? nombreModelo
+            : `${nombreModelo} - ${nombreColor}`;
+
+        resultado.push({
+          attr: nombreColor,
+          etiquetaCompleta,
+          modelo: nombreModelo,
+          modeloPadre: nombreModelo,
+          tipoVariante: "color",
+          price: Number(mod.price || 0),
+          priceJuego: mod.priceJuego ?? null,
+          unidadesPorJuego: mod.unidadesPorJuego ?? null,
+          fichaTecnica: fichaModelo,
+          image: col.image || mod.image || "",
+          imagenModelo: mod.image || "",
+          colorHex: col.colorHex || "",
+          stock: normalizarStock(col.stock),
+        });
+      });
+    });
+
+    return resultado;
+  }
+
+  // Compatibilidad con productos en formato plano anterior
+  return listaRaw.map((v) => ({
+    ...v,
+    etiquetaCompleta:
+      v.modelo && v.attr && v.modelo !== v.attr ? `${v.modelo} - ${v.attr}` : v.attr,
+    priceJuego: v.priceJuego ?? null,
+    unidadesPorJuego: v.unidadesPorJuego ?? null,
+    fichaTecnica: v.fichaTecnica ?? null,
+    stock: normalizarStock(v.stock),
+  }));
+}
+
 export default function ProductCard({
   producto,
   onEdit,
@@ -65,21 +152,7 @@ export default function ProductCard({
     fetchUserData();
   }, []);
 
-  const [variantes, setVariantes] = useState(() =>
-    producto?.variantes
-      ? producto.variantes.map((v) => ({
-          ...v,
-          priceJuego: v.priceJuego ?? null,
-          unidadesPorJuego: v.unidadesPorJuego ?? null,
-          fichaTecnica: v.fichaTecnica ?? null,
-          stock: {
-            "Los Andes 4320": Number(v.stock?.["Los Andes 4320"] ?? 0),
-            "Los Andes 4034": Number(v.stock?.["Los Andes 4034"] ?? 0),
-            "Jofre 2440": Number(v.stock?.["Jofre 2440"] ?? v.stock?.["Mosconi"] ?? 0),
-          },
-        }))
-      : []
-  );
+  const variantes = useMemo(() => normalizarVariantesProducto(producto), [producto]);
 
   // AGRUPAMIENTO INTELIGENTE POR MODELO
   const agrupadoPorModelo = useMemo(() => {
@@ -107,13 +180,15 @@ export default function ProductCard({
     });
 
     Object.values(grupos).forEach((g) => {
-      if (!g.imagenPrincipal) g.imagenPrincipal = producto?.image;
+      if (!g.imagenPrincipal) {
+        const primeraConImagen = g.variantes.find((item) => item.image);
+        g.imagenPrincipal = primeraConImagen?.image || producto?.image || null;
+      }
     });
 
     return Object.values(grupos);
   }, [variantes, producto]);
 
-  // Asegurar por defecto que se seleccione la primera variante de color real (hija) y no un modelo base vacío
   const [selectedVariant, setSelectedVariant] = useState(() => {
     const initialIdx = Number(initialVariant) || 0;
     const vInit = variantes[initialIdx];
@@ -128,6 +203,16 @@ export default function ProductCard({
     const primerColor = variantes.findIndex((v) => v.tipoVariante === "color");
     return primerColor !== -1 ? primerColor : initialIdx;
   });
+
+  useEffect(() => {
+    if (variantes.length === 0) return;
+    if (!variantes[selectedVariant] || variantes[selectedVariant].tipoVariante === "modelo") {
+      const primerColor = variantes.findIndex((v) => v.tipoVariante === "color");
+      if (primerColor !== -1) {
+        setSelectedVariant(primerColor);
+      }
+    }
+  }, [variantes, selectedVariant]);
 
   const [formatoCompra, setFormatoCompra] = useState("unidad");
   const [showCuotas, setShowCuotas] = useState(false);
@@ -176,7 +261,6 @@ export default function ProductCard({
       : variant.modelo || variant.modeloPadre || producto?.name || "";
   }, [variant, producto]);
 
-  // Identificamos el grupo del modelo actual para extraer su imagen base fija
   const grupoModeloActual = useMemo(() => {
     return (
       agrupadoPorModelo.find((m) => m.nombre === selectedModel) ||
@@ -184,11 +268,9 @@ export default function ProductCard({
     );
   }, [agrupadoPorModelo, selectedModel]);
 
-  // IMAGEN FIJA BASE DEL PRODUCTO/MODELO (NO CAMBIA AL ELEGIR EL TAPIZADO)
   const imagenBaseFija =
-    grupoModeloActual?.imagenPrincipal || producto?.image || null;
+    grupoModeloActual?.imagenPrincipal || variant?.image || producto?.image || null;
 
-  // ARRAY PARA EL CARRUSEL: La primera imagen es la base fija, seguida de las imágenes de las variantes de color de ese modelo
   const imagenesCarrusel = useMemo(() => {
     const imgs = [imagenBaseFija];
     if (grupoModeloActual?.variantes) {
@@ -255,6 +337,8 @@ export default function ProductCard({
   if (!producto || variantes.length === 0 || agrupadoPorModelo.length === 0)
     return null;
 
+  const nombreVarianteParaOperacion = variant?.etiquetaCompleta || variant?.attr || "General";
+
   const sendNotification = async (action, detail = {}) => {
     const user = auth.currentUser;
     if (!user) return;
@@ -268,7 +352,7 @@ export default function ProductCard({
         detail: {
           tipo: detail.tipo ?? null,
           producto: producto.name ?? "Sin nombre",
-          variante: variant?.attr ?? null,
+          variante: nombreVarianteParaOperacion,
           formatoCompra: formatoActual ?? null,
           ...detail,
         },
@@ -295,7 +379,7 @@ export default function ProductCard({
       .filter(
         (i) =>
           i.id === producto.id &&
-          i.variant === variant.attr &&
+          i.variant === nombreVarianteParaOperacion &&
           i.branch === branch
       )
       .reduce((a, i) => a + getItemUnits(i), 0);
@@ -303,14 +387,16 @@ export default function ProductCard({
       return alert("❌ Ya no hay stock disponible en esta sucursal.");
 
     addToCart({
-      key: `${producto.id}-${variant.attr}-${formatoActual}-${branch}`,
+      key: `${producto.id}-${nombreVarianteParaOperacion}-${formatoActual}-${branch}`,
       id: producto.id,
       categoriaId,
       name: producto.name,
       price: precioSeleccionado,
       image: variant.image || imagenBaseFija,
       qty: 1,
-      variant: variant.attr,
+      variant: nombreVarianteParaOperacion,
+      modelo: selectedModel,
+      color: variant.attr,
       type: formatoActual === "juego" ? "juego" : "simple",
       formatoCompra: formatoActual,
       unidadesPorJuego: formatoActual === "juego" ? unidadesPorJuego : null,
@@ -339,10 +425,10 @@ export default function ProductCard({
           items: [
             {
               id: producto.id,
-              title: `${producto.name} - ${variant.attr}`,
+              title: `${producto.name} - ${nombreVarianteParaOperacion}`,
               price: precioSeleccionado,
               quantity: 1,
-              variant: variant.attr,
+              variant: nombreVarianteParaOperacion,
               type: formatoActual,
               unidadesPorJuego:
                 formatoActual === "juego" ? unidadesPorJuego : null,
@@ -361,9 +447,7 @@ export default function ProductCard({
   };
 
   const handleWhatsApp = () => {
-    const msj = `Hola, quiero consultar por:\n${producto.name} - ${
-      variant.attr
-    }\nFormato: ${
+    const msj = `Hola, quiero consultar por:\n${producto.name} - ${nombreVarianteParaOperacion}\nFormato: ${
       formatoActual === "juego" ? `Juego x${unidadesPorJuego}` : "Por unidad"
     }\nPrecio: ${formatARS(precioSeleccionado)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msj)}`, "_blank");
@@ -373,9 +457,13 @@ export default function ProductCard({
     const width = 450;
     const padding = 20;
 
+    const fichaConValores = (variant?.fichaTecnica || []).filter(
+      (item) => String(item.value || "").trim() !== ""
+    );
+
     const fichaItems =
-      variant?.fichaTecnica?.length > 0
-        ? variant.fichaTecnica
+      fichaConValores.length > 0
+        ? fichaConValores
         : [
             { label: "Marca", value: producto.marca || "Genérico" },
             { label: "Origen", value: producto.origen || "Nacional / Importado" },
@@ -430,13 +518,15 @@ export default function ProductCard({
     ctx.fillText("Opción seleccionada", padding, y);
 
     y += 12;
+    const textoOpcion = nombreVarianteParaOperacion;
+    ctx.font = "bold 12px sans-serif";
+    const anchoCajaOpcion = Math.max(110, ctx.measureText(textoOpcion).width + 24);
     ctx.strokeStyle = "#3b82f6";
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(padding, y, 100, 36);
+    ctx.strokeRect(padding, y, anchoCajaOpcion, 36);
 
     ctx.fillStyle = "#1d4ed8";
-    ctx.font = "bold 12px sans-serif";
-    ctx.fillText(variant?.attr || "General", padding + 12, y + 22);
+    ctx.fillText(textoOpcion, padding + 12, y + 22);
 
     y += 50;
 
@@ -457,7 +547,7 @@ export default function ProductCard({
 
     ctx.fillStyle = "#1e293b";
     ctx.font = "bold 13px sans-serif";
-    ctx.fillText(`📋 Ficha técnica (${variant?.attr || "General"})`, padding + 12, y + 20);
+    ctx.fillText(`📋 Ficha técnica (${selectedModel || "General"})`, padding + 12, y + 20);
 
     let fy = y + 40;
     fichaItems.forEach((item) => {
@@ -547,14 +637,13 @@ export default function ProductCard({
     }
   };
 
-  // Genera imagen térmica en blanco y negro con precio de contado gigante y cuotas en tamaño grande
   const generateInstallmentsThermalImage = async () => {
     const width = 384;
     const scale = 2;
     const padding = 14;
 
     const titulo = producto.name || "Producto";
-    const subtitulo = `${variant?.attr || "General"} · ${
+    const subtitulo = `${nombreVarianteParaOperacion} · ${
       formatoActual === "juego" ? `Juego x${unidadesPorJuego}` : "Unidad"
     }`;
     const contadoTexto = formatARS(precioSeleccionado);
@@ -562,14 +651,14 @@ export default function ProductCard({
 
     const alturaEstimada =
       padding +
-      28 + // título
-      22 + // variante / formato
-      14 + // separador
-      18 + // etiqueta CONTADO
-      52 + // precio de contado gigante (44px)
-      16 + // separador
-      26 + // encabezado CUOTAS
-      listaCuotas.length * 36 + // cada cuota grande (22px)
+      28 +
+      22 +
+      14 +
+      18 +
+      52 +
+      16 +
+      26 +
+      listaCuotas.length * 36 +
       padding +
       16;
 
@@ -630,8 +719,6 @@ export default function ProductCard({
     });
   };
 
-  // Compartir hacia Fun Print: usa Web Share con archivo en HTTPS/localhost;
-  // en HTTP por IP local muestra la imagen en modal para mantener apretado -> Compartir con Fun Print (sin descargar)
   const handlePrintInstallments = async () => {
     if (isPrintingInstallments) return;
     setIsPrintingInstallments(true);
@@ -683,6 +770,10 @@ export default function ProductCard({
     }
   };
 
+  const fichaParaMostrar = (variant?.fichaTecnica || []).filter(
+    (item) => String(item.label || "").trim() !== ""
+  );
+
   return (
     <div className={styles.productWrapper}>
       <article
@@ -694,7 +785,7 @@ export default function ProductCard({
           <div className={styles.productActions}>
             <button
               className={styles.edit}
-              onClick={() => onEdit?.({ ...producto, variantes })}
+              onClick={() => onEdit?.(producto)}
             >
               <i className="bx bxs-pencil"></i>
             </button>
@@ -717,12 +808,29 @@ export default function ProductCard({
         )}
 
         <figure className={styles.productFigure}>
-          <img
-            src={imagenBaseFija}
-            alt={producto.name}
-            onClick={() => setShowCarrusel(true)}
-            style={{ cursor: "zoom-in" }}
-          />
+          {imagenBaseFija ? (
+            <img
+              src={imagenBaseFija}
+              alt={producto.name}
+              onClick={() => setShowCarrusel(true)}
+              style={{ cursor: "zoom-in" }}
+            />
+          ) : (
+            <div
+              style={{
+                width: "100%",
+                height: "180px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: "#f1f5f9",
+                color: "#94a3b8",
+                fontSize: "2rem",
+              }}
+            >
+              📷
+            </div>
+          )}
           {producto.tag && <span className={styles.badge}>{producto.tag}</span>}
           {fromCombo && <span className={styles.badge}>De combo</span>}
         </figure>
@@ -744,7 +852,6 @@ export default function ProductCard({
             </div>
           </div>
 
-          {/* SELECTOR JERÁRQUICO: MODELO BASE INFORMATIVO (NO SELECCIONABLE) + COLORES SELECCIONABLES */}
           <fieldset className={styles.options}>
             <legend>Paso 1: Elegí tu color / variante</legend>
 
@@ -871,7 +978,6 @@ export default function ProductCard({
             </div>
           </fieldset>
 
-          {/* FICHA TÉCNICA DINÁMICA */}
           <div className={styles.fichaContainer}>
             <button
               type="button"
@@ -884,11 +990,13 @@ export default function ProductCard({
 
             {showFichaTecnica && (
               <div className={styles.fichaContent}>
-                {variant?.fichaTecnica?.length > 0 ? (
-                  variant.fichaTecnica.map((item, index) => (
+                {fichaParaMostrar.length > 0 ? (
+                  fichaParaMostrar.map((item, index) => (
                     <div key={index} className={styles.fichaRow}>
                       <span className={styles.fichaLabel}>{item.label}:</span>
-                      <span className={styles.fichaValue}>{item.value}</span>
+                      <span className={styles.fichaValue}>
+                        {item.value || "—"}
+                      </span>
                     </div>
                   ))
                 ) : (
@@ -1111,7 +1219,7 @@ export default function ProductCard({
         </div>
       )}
 
-      {showCarrusel && (
+      {showCarrusel && imagenesCarrusel.length > 0 && (
         <ImgCarrusel
           imagenes={imagenesCarrusel}
           indexInicial={0}
