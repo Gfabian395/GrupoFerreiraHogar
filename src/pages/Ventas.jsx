@@ -33,6 +33,59 @@ const obtenerQuincenaPorFecha = (fechaStr) => {
   return dia <= 15 ? "primera" : "segunda";
 };
 
+function resolverModeloYColorItem(item, variantesDB) {
+  const modeloExplicit = String(item.modelo || "").trim();
+  const colorExplicit = String(item.color || "").trim();
+  const variantStr = String(item.variant || "").trim();
+
+  if (modeloExplicit) {
+    let colorResuelto = colorExplicit;
+    if (!colorResuelto && variantStr.startsWith(`${modeloExplicit} - `)) {
+      colorResuelto = variantStr.slice(`${modeloExplicit} - `.length).trim();
+    }
+    return { modeloBuscado: modeloExplicit, colorBuscado: colorResuelto };
+  }
+
+  if (variantStr.includes(" - ")) {
+    const partes = variantStr.split(" - ");
+    const posibleModelo = partes[0].trim();
+    const posibleColor = partes.slice(1).join(" - ").trim();
+    const coincideModelo = variantesDB.some(
+      (v) => String(v.modelo || v.attr || "").trim().toLowerCase() === posibleModelo.toLowerCase()
+    );
+    if (coincideModelo) {
+      return { modeloBuscado: posibleModelo, colorBuscado: posibleColor };
+    }
+  }
+
+  return { modeloBuscado: variantStr, colorBuscado: colorExplicit };
+}
+
+function descontarEnMapaStock(stockObj, sucursal, cantidadPedida, nombreProducto) {
+  if (!sucursal) {
+    throw new Error(`El producto "${nombreProducto}" no tiene una sucursal asignada.`);
+  }
+
+  const nuevoStock = { ...(stockObj || {}) };
+  if (nuevoStock[sucursal] === undefined) {
+    throw new Error(
+      `La sucursal "${sucursal}" no está cargada en el producto "${nombreProducto}".`
+    );
+  }
+
+  const stockActual = Number(nuevoStock[sucursal] || 0);
+  const pedido = Number(cantidadPedida || 0);
+
+  if (stockActual < pedido) {
+    throw new Error(
+      `Stock insuficiente de "${nombreProducto}" en "${sucursal}". Pedidos: ${pedido}, Disponibles: ${stockActual}`
+    );
+  }
+
+  nuevoStock[sucursal] = stockActual - pedido;
+  return nuevoStock;
+}
+
 export default function Ventas() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -321,43 +374,78 @@ export default function Ventas() {
             ? data.variantes
             : [{ attr: "default", stock: data.stock || {} }];
 
+          const { modeloBuscado, colorBuscado } = resolverModeloYColorItem(
+            item,
+            variantesDB
+          );
+          const cantidadPedida = Number(item.qty || 0);
+          const sucursal = item.branch;
+
+          let descuentoAplicadoEnDoc = false;
+
           const variantesActualizadas = variantesDB.map((v) => {
-            const attrDb = String(v.attr || "").trim();
-            const attrItem = String(item.variant || "").trim();
+            const nombreModeloDB = String(v.modelo || v.attr || "").trim();
 
-            if (item.variant) {
-              const coincideAttr = attrDb === attrItem;
-              const coincideModelo =
-                String(v.modelo || "").trim() === attrItem;
-              if (!coincideAttr && !coincideModelo) return v;
+            if (
+              modeloBuscado &&
+              nombreModeloDB.toLowerCase() !== modeloBuscado.toLowerCase()
+            ) {
+              return v;
             }
 
-            const nuevoStock = { ...v.stock };
-            const sucursal = item.branch;
+            // Nueva estructura anidada: el modelo tiene array `colores`
+            if (Array.isArray(v.colores) && v.colores.length > 0) {
+              const coloresActualizados = v.colores.map((c) => {
+                const nombreColorDB = String(c.nombre || c.attr || "").trim();
 
-            if (!sucursal) {
-              throw new Error(
-                `El producto "${item.name}" no tiene una sucursal asignada.`
-              );
+                if (
+                  colorBuscado &&
+                  colorBuscado.toLowerCase() !== "único" &&
+                  colorBuscado.toLowerCase() !== "unico"
+                ) {
+                  if (nombreColorDB.toLowerCase() !== colorBuscado.toLowerCase()) {
+                    return c;
+                  }
+                } else if (v.colores.length > 1) {
+                  return c;
+                }
+
+                descuentoAplicadoEnDoc = true;
+                return {
+                  ...c,
+                  stock: descontarEnMapaStock(
+                    c.stock,
+                    sucursal,
+                    cantidadPedida,
+                    item.name
+                  ),
+                };
+              });
+
+              return {
+                ...v,
+                colores: coloresActualizados,
+              };
             }
-            if (nuevoStock[sucursal] === undefined) {
-              throw new Error(
-                `La sucursal "${sucursal}" no está cargada en el producto "${item.name}".`
-              );
-            }
 
-            const stockActual = Number(nuevoStock[sucursal] || 0);
-            const cantidadPedida = Number(item.qty || 0);
-
-            if (stockActual < cantidadPedida) {
-              throw new Error(
-                `Stock insuficiente de "${item.name}" en la sucursal "${sucursal}". Pedidos: ${cantidadPedida}, Disponibles: ${stockActual}`
-              );
-            }
-
-            nuevoStock[sucursal] = stockActual - cantidadPedida;
-            return { ...v, stock: nuevoStock };
+            // Estructura plana anterior: stock directo en la variante
+            descuentoAplicadoEnDoc = true;
+            return {
+              ...v,
+              stock: descontarEnMapaStock(
+                v.stock,
+                sucursal,
+                cantidadPedida,
+                item.name
+              ),
+            };
           });
+
+          if (!descuentoAplicadoEnDoc) {
+            throw new Error(
+              `No se encontró la variante "${item.variant || modeloBuscado}" del producto "${item.name}" para descontar stock.`
+            );
+          }
 
           transaction.update(ref, { variantes: variantesActualizadas });
         }
@@ -367,7 +455,6 @@ export default function Ventas() {
           mesCredito: mesActual,
         });
 
-        // Asegura que el cliente tenga 'sin clasificar' si no tenía clasificación previa
         if (clienteSnap.exists()) {
           const datosCliente = clienteSnap.data();
           if (!datosCliente.clasificacion) {

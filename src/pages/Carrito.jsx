@@ -288,7 +288,7 @@ export default function Carrito() {
     }
   };
 
-  // Genera presupuesto térmico en blanco y negro para Fun Print con letras más grandes y márgenes chicos
+  // Genera presupuesto térmico en blanco y negro para Fun Print
   const generatePresupuestoThermalImage = async () => {
     const width = 384;
     const scale = 2;
@@ -299,17 +299,17 @@ export default function Carrito() {
 
     const alturaEstimada =
       padding +
-      30 + // encabezado
-      24 + // fecha
-      12 + // separador
-      items.length * 52 + // ítems con letra más grande
-      14 + // separador
-      (descuentoAplicado > 0 ? 50 : 26) + // subtotal / descuento
-      24 + // etiqueta TOTAL CONTADO
-      52 + // monto contado gigante (44px)
-      14 + // separador
-      28 + // encabezado CUOTAS
-      listaCuotas.length * 36 + // cuotas (22px)
+      30 +
+      24 +
+      12 +
+      items.length * 52 +
+      14 +
+      (descuentoAplicado > 0 ? 50 : 26) +
+      24 +
+      52 +
+      14 +
+      28 +
+      listaCuotas.length * 36 +
       padding +
       10;
 
@@ -411,7 +411,6 @@ export default function Carrito() {
     });
   };
 
-  // Compartir presupuesto especial hacia Fun Print sin descargar
   const handlePrintPresupuesto = async () => {
     if (items.length === 0 || isPrintingPresupuesto) return;
     setIsPrintingPresupuesto(true);
@@ -487,6 +486,12 @@ export default function Carrito() {
             price: Math.round(item.price * factorDescuento),
             quantity: item.qty,
             variant: item.variant,
+            modelo: item.modelo || null,
+            color: item.color || null,
+            type: item.type || "simple",
+            formatoCompra: item.formatoCompra || "unidad",
+            unidadesPorJuego: item.unidadesPorJuego || null,
+            unitsToDiscount: item.unitsToDiscount || 1,
             branch: item.branch,
             categoriaId: item.categoriaId,
           })),
@@ -524,10 +529,25 @@ export default function Carrito() {
             <p className={styles.empty}>El carrito está vacío</p>
           ) : (
             items.map((item) => {
-              const totalStock = Object.values(item.stockFull || {}).reduce(
-                (a, b) => a + Number(b || 0),
-                0
+              const unidadesPorItem = Number(
+                item.unitsToDiscount ??
+                  item.unidadesNecesarias ??
+                  item.unidadesPorJuego ??
+                  1
               );
+
+              const stockSucursalActual =
+                item.branch && item.stockFull && item.stockFull[item.branch] !== undefined
+                  ? Number(item.stockFull[item.branch] || 0)
+                  : Object.values(item.stockFull || {}).reduce(
+                      (a, b) => a + Number(b || 0),
+                      0
+                    );
+
+              const maxQtyPermitida =
+                stockSucursalActual > 0
+                  ? Math.floor(stockSucursalActual / Math.max(unidadesPorItem, 1))
+                  : item.qty;
 
               return (
                 <article key={item.key} className={styles.card}>
@@ -539,6 +559,12 @@ export default function Carrito() {
                     {item.variant && (
                       <small className={styles.variant}>
                         {item.variant}
+                      </small>
+                    )}
+
+                    {item.branch && (
+                      <small style={{ display: "block", color: "#64748b", fontSize: "12px" }}>
+                        Sucursal: {item.branch}
                       </small>
                     )}
 
@@ -555,7 +581,7 @@ export default function Carrito() {
                       <span>{item.qty}</span>
                       <button
                         onClick={() => updateQty(item.key, 1)}
-                        disabled={item.qty >= totalStock}
+                        disabled={item.qty >= maxQtyPermitida}
                       >
                         +
                       </button>
