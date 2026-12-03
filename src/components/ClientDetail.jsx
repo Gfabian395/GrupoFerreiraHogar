@@ -113,6 +113,22 @@ const obtenerTotalVenta = (venta) => {
   return 0;
 };
 
+const obtenerValorCuotaMostrado = (venta) => {
+  const cuotas = Number(venta.cuotas || 0);
+  const totalCredito = obtenerTotalVenta(venta);
+  const valorCuotaGuardado = parsearMontoSeguro(venta.valorCuota);
+
+  if (cuotas <= 1) {
+    return totalCredito > 0 ? totalCredito : valorCuotaGuardado;
+  }
+
+  if (valorCuotaGuardado > 0) {
+    return valorCuotaGuardado;
+  }
+
+  return totalCredito > 0 ? Math.round(totalCredito / cuotas) : 0;
+};
+
 // Suma todos los pagos reales (anticipo/pago inicial + pagos parciales o de cuotas)
 const calcularTotalPagadoVenta = (venta) => {
   const pagoInicial = parsearMontoSeguro(venta.pago?.montoPagado);
@@ -144,42 +160,36 @@ const calcularTotalPagadoVenta = (venta) => {
   return (yaContoInicialEnArray ? 0 : pagoInicial) + sumaPagosArray;
 };
 
-const obtenerCuotasPagadas = (venta) => {
-  const totalCuotas = Number(venta.cuotas) || 0;
-  const valorCuota = parsearMontoSeguro(venta.valorCuota);
-  const totalPagado = calcularTotalPagadoVenta(venta);
-  const totalVenta = obtenerTotalVenta(venta);
-
-  if (totalVenta > 0 && Math.round(totalPagado) >= Math.round(totalVenta)) {
-    return totalCuotas > 0 ? totalCuotas : 1;
-  }
-  if (totalCuotas <= 0 || valorCuota <= 0) return 0;
-
-  return Math.min(Math.floor(totalPagado / valorCuota), totalCuotas);
-};
-
 const obtenerSaldoPendienteBase = (venta) => {
   const totalVenta = obtenerTotalVenta(venta);
   const totalPagado = calcularTotalPagadoVenta(venta);
-  if (totalVenta > 0 && Math.round(totalPagado) >= Math.round(totalVenta)) {
-    return 0;
-  }
+
+  if (totalVenta <= 0) return 0;
+  if (Math.round(totalPagado) >= Math.round(totalVenta)) return 0;
+
   return Math.max(totalVenta - totalPagado, 0);
 };
 
 const estaPagado = (venta) => {
   const totalVenta = obtenerTotalVenta(venta);
   const totalPagado = calcularTotalPagadoVenta(venta);
-  const saldo = obtenerSaldoPendienteBase(venta);
 
-  if (saldo <= 0 && totalVenta > 0 && totalPagado > 0) {
-    return true;
-  }
-  const totalCuotas = Number(venta.cuotas || 0);
-  if (totalCuotas > 0 && obtenerCuotasPagadas(venta) >= totalCuotas && totalPagado > 0) {
-    return true;
-  }
-  return false;
+  if (totalVenta <= 0) return false;
+  return Math.round(totalPagado) >= Math.round(totalVenta);
+};
+
+const obtenerCuotasPagadas = (venta) => {
+  const totalCuotas = Math.max(Number(venta.cuotas) || 0, 1);
+  if (estaPagado(venta)) return totalCuotas;
+
+  const valorCuota = obtenerValorCuotaMostrado(venta);
+  const totalPagado = calcularTotalPagadoVenta(venta);
+  if (valorCuota <= 0) return 0;
+
+  return Math.min(
+    Math.floor(totalPagado / valorCuota),
+    Math.max(totalCuotas - 1, 0)
+  );
 };
 
 const calcularRecargoAtraso = (venta) => {
@@ -215,7 +225,7 @@ const calcularRecargoAtraso = (venta) => {
   const bloquesAdicionales = Math.floor((diasAtraso - 30) / 10);
   const porcentajeRecargo = Math.min(10 + bloquesAdicionales * 10, 200);
   const baseCalculoRecargo = Math.min(
-    parsearMontoSeguro(venta.valorCuota) || saldoPendiente,
+    obtenerValorCuotaMostrado(venta) || saldoPendiente,
     saldoPendiente
   );
   const montoRecargo = Math.round((baseCalculoRecargo * porcentajeRecargo) / 100);
@@ -546,7 +556,7 @@ export default function ClientDetail() {
     const totalCuotas = Math.max(Number(venta.cuotas || 0), 1);
     const cuotasPagadas = obtenerCuotasPagadas(venta);
     const numeroCuota = Math.min(cuotasPagadas + 1, totalCuotas);
-    const valorCuota = parsearMontoSeguro(venta.valorCuota);
+    const valorCuota = obtenerValorCuotaMostrado(venta);
     const { diasAtraso, porcentajeRecargo, montoRecargo } =
       calcularRecargoAtraso(venta);
 
@@ -600,7 +610,7 @@ export default function ClientDetail() {
     const productosTexto = venta.productos
       ?.map((p) => `* ${p.nombre} x${p.cantidad}`)
       .join("\n");
-    const valorCuota = parsearMontoSeguro(venta.valorCuota);
+    const valorCuota = obtenerValorCuotaMostrado(venta);
     const totalPagadoHistorico = calcularTotalPagadoVenta(venta);
 
     const mensaje = `COMPROBANTE DE COMPRA
@@ -634,7 +644,7 @@ Gracias por su compra.`;
           `• ${p.nombre} (x${p.cantidad}, $${parsearMontoSeguro(p.precio).toLocaleString("es-AR")})`
       )
       .join("\n");
-    const valorCuota = parsearMontoSeguro(venta.valorCuota);
+    const valorCuota = obtenerValorCuotaMostrado(venta);
 
     const mensaje = `🧾 *COMPROBANTE DE VENTA*
 
@@ -708,7 +718,7 @@ Gracias por su pago.`;
   };
 
   const renderTablePagos = (venta, permitirAgregar) => {
-    const valorCuotaSeguro = parsearMontoSeguro(venta.valorCuota) || 1;
+    const valorCuotaSeguro = obtenerValorCuotaMostrado(venta) || 1;
     const totalCuotas = Number(venta.cuotas) || 0;
     let acumuladoPagos = 0;
     let contadorCuotasReal = 0;
@@ -1109,9 +1119,9 @@ Gracias por su pago.`;
                       </p>
                       <p>
                         <span className={styles.badge}>Valor por cuota</span>
-                        {parsearMontoSeguro(
-                          venta.valorCuota
-                        )?.toLocaleString("es-AR")}
+                        {obtenerValorCuotaMostrado(venta).toLocaleString(
+                          "es-AR"
+                        )}
                       </p>
                       <p>
                         <span className={styles.badge}>Cantidad de cuotas</span>
@@ -1479,9 +1489,9 @@ Gracias por su pago.`;
                                   <span className={styles.badge}>
                                     Valor por cuota
                                   </span>
-                                  {parsearMontoSeguro(
-                                    venta.valorCuota
-                                  )?.toLocaleString("es-AR")}
+                                  {obtenerValorCuotaMostrado(
+                                    venta
+                                  ).toLocaleString("es-AR")}
                                 </p>
                                 <p>
                                   <span className={styles.badge}>
