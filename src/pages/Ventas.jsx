@@ -176,22 +176,14 @@ export default function Ventas() {
     total - (pagoParcial ? montoParcialNum : 0)
   );
 
-  const cuotasOpciones = useMemo(() => {
+  /* ACA VAN LAS CUOTAS VIEJAS */
+    const cuotasOpciones = useMemo(() => {
     if (!saldoBase) return [{ cuotas: 1, valor: 0 }];
 
     const monto = saldoBase;
-    const cuotasFiltradas = configuracionCuotas.filter(({ cuotas: c }) => {
-      if (monto < 30000) return c <= 2;
-      if (monto < 80000) return c <= 3;
-      if (monto < 150000) return c <= 6;
-      if (monto < 250000) return c <= 9;
-      if (monto < 350000) return c <= 12;
-      if (monto < 500000) return c <= 18;
-      return true;
-    });
 
     return [{ cuotas: 1, valor: monto }].concat(
-      cuotasFiltradas.map(({ cuotas: c, interes }) => {
+      configuracionCuotas.map(({ cuotas: c, interes }) => {
         const conInteres = monto * (1 + interes / 100);
         return {
           cuotas: c,
@@ -200,6 +192,8 @@ export default function Ventas() {
       })
     );
   }, [saldoBase]);
+
+  /* ACA VAN LAS CUOTAS VIEJAS */
 
   const valorCuota =
     cuotasOpciones.find((c) => c.cuotas === cuotas)?.valor || 0;
