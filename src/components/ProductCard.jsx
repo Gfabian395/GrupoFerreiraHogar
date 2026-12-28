@@ -45,13 +45,13 @@ function normalizarVariantesProducto(producto) {
       const coloresLista = Array.isArray(mod.colores) && mod.colores.length > 0
         ? mod.colores
         : [
-            {
-              nombre: "Único",
-              colorHex: "",
-              image: mod.image || "",
-              stock: mod.stock || {},
-            },
-          ];
+          {
+            nombre: "Único",
+            colorHex: "",
+            image: mod.image || "",
+            stock: mod.stock || {},
+          },
+        ];
 
       // Entrada base del modelo (informativa para la fila de modelo)
       resultado.push({
@@ -318,21 +318,15 @@ export default function ProductCard({
       maximumFractionDigits: 0,
     }).format(Math.ceil(Number(valor) / 1000) * 1000);
 
+  /* ACA VAN LAS CUOTAS VIEJAS */
   const cuotas = useMemo(() => {
     if (!precioSeleccionado) return [];
-    return configuracionCuotas
-      .filter(({ cuotas }) => {
-        if (precioSeleccionado < 30000) return cuotas <= 2;
-        if (precioSeleccionado < 80000) return cuotas <= 3;
-        if (precioSeleccionado < 150000) return cuotas <= 6;
-        if (precioSeleccionado < 250000) return cuotas <= 9;
-        return cuotas <= 12;
-      })
-      .map(({ cuotas, interes }) => {
-        const monto = precioSeleccionado * (1 + interes / 100);
-        return `${cuotas} cuotas ${formatARS(Math.ceil(monto / cuotas / 1000) * 1000)}`;
-      });
+    return configuracionCuotas.map(({ cuotas, interes }) => {
+      const monto = precioSeleccionado * (1 + interes / 100);
+      return `${cuotas} cuotas ${formatARS(Math.ceil(monto / cuotas / 1000) * 1000)}`;
+    });
   }, [precioSeleccionado]);
+  /* ACA VAN LAS CUOTAS VIEJAS */
 
   if (!producto || variantes.length === 0 || agrupadoPorModelo.length === 0)
     return null;
@@ -367,9 +361,9 @@ export default function ProductCard({
     Number(item.qty || 1) *
     Number(
       item.unitsToDiscount ??
-        item.unidadesNecesarias ??
-        item.unidadesPorJuego ??
-        1
+      item.unidadesNecesarias ??
+      item.unidadesPorJuego ??
+      1
     );
 
   const handleAddToCart = async (branch) => {
@@ -447,9 +441,8 @@ export default function ProductCard({
   };
 
   const handleWhatsApp = () => {
-    const msj = `Hola, quiero consultar por:\n${producto.name} - ${nombreVarianteParaOperacion}\nFormato: ${
-      formatoActual === "juego" ? `Juego x${unidadesPorJuego}` : "Por unidad"
-    }\nPrecio: ${formatARS(precioSeleccionado)}`;
+    const msj = `Hola, quiero consultar por:\n${producto.name} - ${nombreVarianteParaOperacion}\nFormato: ${formatoActual === "juego" ? `Juego x${unidadesPorJuego}` : "Por unidad"
+      }\nPrecio: ${formatARS(precioSeleccionado)}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msj)}`, "_blank");
   };
 
@@ -465,10 +458,10 @@ export default function ProductCard({
       fichaConValores.length > 0
         ? fichaConValores
         : [
-            { label: "Marca", value: producto.marca || "Genérico" },
-            { label: "Origen", value: producto.origen || "Nacional / Importado" },
-            { label: "Garantía", value: producto.garantia || "6 meses" },
-          ];
+          { label: "Marca", value: producto.marca || "Genérico" },
+          { label: "Origen", value: producto.origen || "Nacional / Importado" },
+          { label: "Garantía", value: producto.garantia || "6 meses" },
+        ];
 
     let currentY = padding;
     currentY += 45;
@@ -643,9 +636,8 @@ export default function ProductCard({
     const padding = 14;
 
     const titulo = producto.name || "Producto";
-    const subtitulo = `${nombreVarianteParaOperacion} · ${
-      formatoActual === "juego" ? `Juego x${unidadesPorJuego}` : "Unidad"
-    }`;
+    const subtitulo = `${nombreVarianteParaOperacion} · ${formatoActual === "juego" ? `Juego x${unidadesPorJuego}` : "Unidad"
+      }`;
     const contadoTexto = formatARS(precioSeleccionado);
     const listaCuotas = cuotas.length > 0 ? cuotas : ["Consultar cuotas"];
 
@@ -777,9 +769,8 @@ export default function ProductCard({
   return (
     <div className={styles.productWrapper}>
       <article
-        className={`${styles.productCard} ${
-          isHighlighted ? styles.highlightCard : ""
-        }`}
+        className={`${styles.productCard} ${isHighlighted ? styles.highlightCard : ""
+          }`}
       >
         {(esJefe || esEncargado) && (
           <div className={styles.productActions}>
@@ -880,9 +871,8 @@ export default function ProductCard({
                 return (
                   <div
                     key={m.nombre}
-                    className={`${styles.modelRow} ${
-                      isModelActive ? styles.activeModelRow : ""
-                    }`}
+                    className={`${styles.modelRow} ${isModelActive ? styles.activeModelRow : ""
+                      }`}
                   >
                     <div
                       className={styles.modelInfo}
@@ -921,9 +911,8 @@ export default function ProductCard({
                           return (
                             <label
                               key={v.originalIndex}
-                              className={`${styles.variantOption} ${
-                                isSelected ? styles.selected : ""
-                              } ${agotada ? styles.disabled : ""}`}
+                              className={`${styles.variantOption} ${isSelected ? styles.selected : ""
+                                } ${agotada ? styles.disabled : ""}`}
                             >
                               <input
                                 type="radio"
@@ -1032,9 +1021,8 @@ export default function ProductCard({
             <div className={styles.buyFormatGrid}>
               <button
                 type="button"
-                className={`${styles.formatButton} ${
-                  formatoActual === "unidad" ? styles.selectedFormat : ""
-                }`}
+                className={`${styles.formatButton} ${formatoActual === "unidad" ? styles.selectedFormat : ""
+                  }`}
                 onClick={() => setFormatoCompra("unidad")}
                 disabled={totalStock <= 0}
               >
@@ -1044,9 +1032,8 @@ export default function ProductCard({
               {tieneJuego && (
                 <button
                   type="button"
-                  className={`${styles.formatButton} ${
-                    formatoActual === "juego" ? styles.selectedFormat : ""
-                  }`}
+                  className={`${styles.formatButton} ${formatoActual === "juego" ? styles.selectedFormat : ""
+                    }`}
                   onClick={() => setFormatoCompra("juego")}
                   disabled={juegosDisponibles <= 0}
                 >
