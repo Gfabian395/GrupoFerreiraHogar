@@ -737,7 +737,7 @@ const Configuracion = () => {
         </form>
       </div>
     </div>
-  );
+  ); 
 };
 
 export default Configuracion;
