@@ -241,6 +241,630 @@ const resolverQuincena = (cliente, venta, fechaVencimiento) => {
   return dia <= 15 ? "primera" : "segunda";
 };
 
+// ==========================================
+// SORTEO CON LLUVIA DE PAPELITOS + TELÓN
+// ==========================================
+const CLASES_SORTEO = new Set(["excelente", "pagador"]);
+const DURACION_SORTEO_MS = 5000;
+const COLORES_PAPELITOS = ["#10b981", "#fbbf24", "#ec4899", "#38bdf8", "#a855f7", "#f97316"];
+
+function indiceSeguroAleatorio(max) {
+  if (max <= 0) return -1;
+  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+    const limite = Math.floor(0xffffffff / max) * max;
+    const buf = new Uint32Array(1);
+    let valor = 0;
+    do {
+      window.crypto.getRandomValues(buf);
+      valor = buf[0];
+    } while (valor >= limite);
+    return valor % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
+function ModalSorteoClientes({ clientes, onClose }) {
+  const [filtroClase, setFiltroClase] = useState("todos");
+  const [cantidadGanadores, setCantidadGanadores] = useState(1);
+  const [excluirConDeuda, setExcluirConDeuda] = useState(false);
+  const [ganadores, setGanadores] = useState([]);
+  const [historial, setHistorial] = useState([]);
+  const [sorteando, setSorteando] = useState(false);
+  const [telonActivo, setTelonActivo] = useState(false);
+  const [nombreEnVivo, setNombreEnVivo] = useState("");
+  const [segundosRestantes, setSegundosRestantes] = useState(0);
+  const [turnoActual, setTurnoActual] = useState(0);
+  const [totalTurnos, setTotalTurnos] = useState(0);
+  const [lluviaActiva, setLluviaActiva] = useState(false);
+  const [copiado, setCopiado] = useState(false);
+
+  const timerRef = useRef(null);
+  const telonTimerRef = useRef(null);
+  const cicloNombresRef = useRef(null);
+  const intervaloRef = useRef(null);
+  const lluviaTimerRef = useRef(null);
+  const sorteandoRef = useRef(false);
+  const pendientesRef = useRef([]);
+  const acumuladosRef = useRef([]);
+
+  const papelitos = useMemo(
+    () =>
+      Array.from({ length: 46 }, (_, i) => ({
+        id: i,
+        left: `${(i * 19.7) % 100}%`,
+        delay: `${(i % 9) * 0.22}s`,
+        duration: `${2.2 + (i % 6) * 0.35}s`,
+        color: COLORES_PAPELITOS[i % COLORES_PAPELITOS.length],
+        size: 7 + (i % 6),
+        rotate: (i * 47) % 360,
+      })),
+    []
+  );
+
+  useEffect(() => {
+    sorteandoRef.current = sorteando;
+  }, [sorteando]);
+
+  const baseHabilitada = useMemo(() => {
+    const vistos = new Set();
+    const lista = [];
+    for (const c of clientes) {
+      if (!c?.id || vistos.has(c.id)) continue;
+      if (esClienteBloqueado(c)) continue;
+      const clase = normalizarClasificacion(c.clasificacion);
+      if (!CLASES_SORTEO.has(clase)) continue;
+      if (excluirConDeuda && Number(c.deudaTotal || 0) > 0) continue;
+      vistos.add(c.id);
+      lista.push({ ...c, clasificacion: clase });
+    }
+    return lista;
+  }, [clientes, excluirConDeuda]);
+
+  const conteo = useMemo(() => {
+    let excelentes = 0;
+    let pagadores = 0;
+    for (const c of baseHabilitada) {
+      if (c.clasificacion === "excelente") excelentes += 1;
+      if (c.clasificacion === "pagador") pagadores += 1;
+    }
+    return { excelentes, pagadores, total: baseHabilitada.length };
+  }, [baseHabilitada]);
+
+  const participantes = useMemo(() => {
+    if (filtroClase === "todos") return baseHabilitada;
+    return baseHabilitada.filter((c) => c.clasificacion === filtroClase);
+  }, [baseHabilitada, filtroClase]);
+
+  const limpiarTimers = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (telonTimerRef.current) clearTimeout(telonTimerRef.current);
+    if (cicloNombresRef.current) clearInterval(cicloNombresRef.current);
+    if (intervaloRef.current) clearInterval(intervaloRef.current);
+    timerRef.current = null;
+    telonTimerRef.current = null;
+    cicloNombresRef.current = null;
+    intervaloRef.current = null;
+  };
+
+  const dispararLluvia = useCallback((duracionMs = 3600) => {
+    if (lluviaTimerRef.current) clearTimeout(lluviaTimerRef.current);
+    setLluviaActiva(true);
+    lluviaTimerRef.current = setTimeout(() => {
+      setLluviaActiva(false);
+    }, duracionMs);
+  }, []);
+
+  const completarTandaRestante = useCallback(() => {
+    const finales = [...acumuladosRef.current, ...pendientesRef.current];
+    limpiarTimers();
+    pendientesRef.current = [];
+    acumuladosRef.current = [];
+
+    setGanadores(finales);
+    if (finales.length > 0) {
+      setNombreEnVivo(finales[finales.length - 1]?.nombre || "Ganador");
+      setHistorial((prev) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          hora: new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }),
+          ganadores: finales,
+        },
+        ...prev.slice(0, 4),
+      ]);
+      dispararLluvia(4200);
+    }
+
+    setTelonActivo(false);
+    setTurnoActual(0);
+    setTotalTurnos(0);
+    setSegundosRestantes(0);
+    setSorteando(false);
+  }, [dispararLluvia]);
+
+  const ejecutarTurno = useCallback(
+    (turno, total) => {
+      const [ganadorTurno, ...resto] = pendientesRef.current;
+      if (!ganadorTurno) {
+        completarTandaRestante();
+        return;
+      }
+
+      pendientesRef.current = resto;
+      const finEn = Date.now() + DURACION_SORTEO_MS;
+
+      setTurnoActual(turno);
+      setTotalTurnos(total);
+      setTelonActivo(false);
+      setSegundosRestantes(Math.ceil(DURACION_SORTEO_MS / 1000));
+      dispararLluvia(DURACION_SORTEO_MS + 1800);
+
+      cicloNombresRef.current = setInterval(() => {
+        const idx = indiceSeguroAleatorio(participantes.length);
+        const candidato = participantes[idx];
+        setNombreEnVivo(candidato?.nombre || "Seleccionando...");
+      }, 85);
+
+      telonTimerRef.current = setTimeout(() => {
+        setTelonActivo(true);
+      }, Math.max(DURACION_SORTEO_MS - 1800, 1000));
+
+      intervaloRef.current = setInterval(() => {
+        const rest = Math.max(0, Math.ceil((finEn - Date.now()) / 1000));
+        setSegundosRestantes(rest);
+      }, 200);
+
+      timerRef.current = setTimeout(() => {
+        limpiarTimers();
+        const actualizados = [...acumuladosRef.current, ganadorTurno];
+        acumuladosRef.current = actualizados;
+        setGanadores(actualizados);
+        setNombreEnVivo(ganadorTurno.nombre || "Ganador");
+        setTelonActivo(false);
+
+        if (pendientesRef.current.length > 0) {
+          ejecutarTurno(turno + 1, total);
+        } else {
+          completarTandaRestante();
+        }
+      }, DURACION_SORTEO_MS);
+    },
+    [participantes, completarTandaRestante, dispararLluvia]
+  );
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" && !sorteandoRef.current) {
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      limpiarTimers();
+      if (lluviaTimerRef.current) clearTimeout(lluviaTimerRef.current);
+    };
+  }, [onClose]);
+
+  const sortear = () => {
+    if (sorteando || !participantes.length) return;
+    limpiarTimers();
+
+    const pool = [...participantes];
+    const total = Math.min(Math.max(Number(cantidadGanadores) || 1, 1), pool.length);
+    const elegidos = [];
+
+    for (let i = 0; i < total; i += 1) {
+      const idx = indiceSeguroAleatorio(pool.length);
+      if (idx === -1) break;
+      const [ganador] = pool.splice(idx, 1);
+      elegidos.push(ganador);
+    }
+
+    pendientesRef.current = elegidos;
+    acumuladosRef.current = [];
+    setGanadores([]);
+    setCopiado(false);
+    setSorteando(true);
+
+    ejecutarTurno(1, elegidos.length);
+  };
+
+  const copiarWhatsApp = async () => {
+    if (!ganadores.length) return;
+    const texto = [
+      "🎉 *¡Sorteo Buenos Clientes — Grupo Ferreira Hogar!* 🎉",
+      "",
+      ...ganadores.map((g, i) => `${i + 1}. *${g.nombre || "Cliente"}* (${g.clasificacion.toUpperCase()})`),
+      "",
+      "¡Gracias por confiar y pagar siempre al día!",
+    ].join("\n");
+
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      setCopiado(false);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        width: "100vw",
+        height: "100vh",
+        zIndex: 9999,
+        backgroundColor: "#020617",
+        color: "#f8fafc",
+        display: "flex",
+        flexDirection: "column",
+        padding: "24px",
+        overflowY: "auto",
+        boxSizing: "border-box",
+      }}
+    >
+      <style>{`
+        @keyframes caerPapelito {
+          0% { transform: translateY(-12vh) rotate(0deg); opacity: 1; }
+          100% { transform: translateY(108vh) rotate(720deg); opacity: 0.9; }
+        }
+      `}</style>
+
+      {/* Lluvia de papelitos */}
+      {lluviaActiva && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            pointerEvents: "none",
+            overflow: "hidden",
+            zIndex: 12,
+          }}
+        >
+          {papelitos.map((p) => (
+            <span
+              key={p.id}
+              style={{
+                position: "absolute",
+                top: "-20px",
+                left: p.left,
+                width: `${p.size}px`,
+                height: `${Math.round(p.size * 0.6)}px`,
+                backgroundColor: p.color,
+                borderRadius: "2px",
+                transform: `rotate(${p.rotate}deg)`,
+                animation: `caerPapelito ${p.duration} linear ${p.delay} infinite`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Encabezado */}
+      <div
+        style={{
+          position: "relative",
+          zIndex: 15,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+          borderBottom: "1px solid rgba(255,255,255,0.12)",
+          paddingBottom: "16px",
+          flexWrap: "wrap",
+        }}
+      >
+        <div>
+          <h3 style={{ margin: 0, fontSize: "24px", color: "#fff" }}>
+            🎊 Sorteo de Buenos Clientes
+          </h3>
+          <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>
+            Excelentes + Pagadores (excluye bloqueados) · 5s por ganador con telón secreto
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={sorteando}
+          onClick={onClose}
+          style={{
+            background: "#1e293b",
+            color: "#f8fafc",
+            border: "1px solid rgba(255,255,255,0.2)",
+            borderRadius: "12px",
+            padding: "10px 18px",
+            cursor: sorteando ? "not-allowed" : "pointer",
+            fontWeight: 700,
+            opacity: sorteando ? 0.5 : 1,
+          }}
+        >
+          Cerrar (ESC)
+        </button>
+      </div>
+
+      {/* Contadores */}
+      <div
+        style={{
+          position: "relative",
+          zIndex: 15,
+          display: "grid",
+          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+          gap: "12px",
+          marginTop: "18px",
+        }}
+      >
+        <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "16px", padding: "14px" }}>
+          <div style={{ fontSize: "12px", color: "#94a3b8" }}>Habilitados</div>
+          <div style={{ fontSize: "26px", fontWeight: 800, color: "#fff" }}>{conteo.total}</div>
+        </div>
+        <div style={{ background: "rgba(16,185,129,0.16)", border: "1px solid rgba(16,185,129,0.3)", borderRadius: "16px", padding: "14px" }}>
+          <div style={{ fontSize: "12px", color: "#6ee7b7" }}>Excelentes</div>
+          <div style={{ fontSize: "26px", fontWeight: 800, color: "#34d399" }}>{conteo.excelentes}</div>
+        </div>
+        <div style={{ background: "rgba(245,158,11,0.16)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: "16px", padding: "14px" }}>
+          <div style={{ fontSize: "12px", color: "#fcd34d" }}>Pagadores</div>
+          <div style={{ fontSize: "26px", fontWeight: 800, color: "#fbbf24" }}>{conteo.pagadores}</div>
+        </div>
+      </div>
+
+      {/* Escenario + Controles */}
+      <div
+        style={{
+          position: "relative",
+          zIndex: 15,
+          flex: 1,
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+          gap: "32px",
+          alignItems: "center",
+          marginTop: "24px",
+        }}
+      >
+        {/* Visor con telón */}
+        <div
+          style={{
+            position: "relative",
+            minHeight: "340px",
+            borderRadius: "28px",
+            border: "3px solid rgba(251,191,36,0.55)",
+            background: "radial-gradient(circle at 50% 25%, rgba(16,185,129,0.18), #0f172a 72%)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "28px",
+            overflow: "hidden",
+            textAlign: "center",
+          }}
+        >
+          <div style={{ fontSize: "12px", textTransform: "uppercase", letterSpacing: "0.14em", color: "#fbbf24", fontWeight: 700 }}>
+            {sorteando ? `Selección ${turnoActual} de ${totalTurnos}` : "Escenario de sorteo"}
+          </div>
+
+          <div
+            style={{
+              marginTop: "14px",
+              fontSize: "clamp(26px, 4vw, 44px)",
+              fontWeight: 900,
+              color: "#ffffff",
+              lineHeight: 1.15,
+              maxWidth: "100%",
+              wordBreak: "break-word",
+            }}
+          >
+            {sorteando
+              ? nombreEnVivo || "Mezclando..."
+              : ganadores.length > 0
+              ? ganadores[ganadores.length - 1]?.nombre || "Ganador"
+              : "Listo para sortear"}
+          </div>
+
+          {!sorteando && ganadores.length > 0 && (
+            <div style={{ marginTop: "12px", fontSize: "13px", color: "#34d399", fontWeight: 700 }}>
+              {String(ganadores[ganadores.length - 1]?.clasificacion || "").toUpperCase()}
+              {ganadores[ganadores.length - 1]?.dni ? ` · DNI ${ganadores[ganadores.length - 1].dni}` : ""}
+            </div>
+          )}
+
+          {/* Telón de suspenso */}
+          <div
+            aria-hidden={!telonActivo}
+            style={{
+              position: "absolute",
+              inset: 0,
+              background: "linear-gradient(180deg, #1e1b4b 0%, #020617 100%)",
+              border: "3px solid #fbbf24",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "8px",
+              opacity: telonActivo ? 1 : 0,
+              pointerEvents: telonActivo ? "auto" : "none",
+              transition: "opacity 0.35s ease",
+            }}
+          >
+            <span style={{ fontSize: "40px" }}>🎭</span>
+            <strong style={{ color: "#fde68a", fontSize: "16px", letterSpacing: "0.08em", textTransform: "uppercase" }}>
+              Secreto hasta frenar
+            </strong>
+            <span style={{ color: "#94a3b8", fontSize: "13px" }}>
+              Revelando en {segundosRestantes}s...
+            </span>
+          </div>
+        </div>
+
+        {/* Controles y ganadores */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "16px", maxWidth: "560px" }}>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            {[
+              { id: "todos", label: "Ambos" },
+              { id: "excelente", label: "Solo Excelentes" },
+              { id: "pagador", label: "Solo Pagadores" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                disabled={sorteando}
+                onClick={() => setFiltroClase(tab.id)}
+                style={{
+                  padding: "9px 14px",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(255,255,255,0.16)",
+                  background: filtroClase === tab.id ? "#10b981" : "#1e293b",
+                  color: filtroClase === tab.id ? "#020617" : "#f8fafc",
+                  fontWeight: 700,
+                  fontSize: "13px",
+                  cursor: "pointer",
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", gap: "14px", flexWrap: "wrap", alignItems: "center" }}>
+            <label style={{ fontSize: "14px", color: "#cbd5e1" }}>
+              Ganadores:{" "}
+              <input
+                type="number"
+                min={1}
+                max={Math.max(participantes.length, 1)}
+                value={cantidadGanadores}
+                disabled={sorteando}
+                onChange={(e) => setCantidadGanadores(e.target.value)}
+                style={{
+                  width: "76px",
+                  marginLeft: "6px",
+                  padding: "7px 10px",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(255,255,255,0.2)",
+                  background: "#0f172a",
+                  color: "#fff",
+                }}
+              />
+            </label>
+
+            <label style={{ fontSize: "14px", color: "#cbd5e1", display: "flex", alignItems: "center", gap: "8px" }}>
+              <input
+                type="checkbox"
+                checked={excluirConDeuda}
+                disabled={sorteando}
+                onChange={(e) => setExcluirConDeuda(e.target.checked)}
+              />
+              Excluir deuda activa
+            </label>
+          </div>
+
+          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={sortear}
+              disabled={sorteando || !participantes.length}
+              style={{
+                flex: 1,
+                minWidth: "220px",
+                padding: "16px 20px",
+                borderRadius: "16px",
+                border: "none",
+                background: "linear-gradient(90deg, #10b981, #fbbf24, #ec4899)",
+                color: "#020617",
+                fontWeight: 900,
+                fontSize: "16px",
+                cursor: sorteando ? "wait" : "pointer",
+              }}
+            >
+              {sorteando
+                ? `🎊 Sorteo ${turnoActual}/${totalTurnos} (${segundosRestantes}s)...`
+                : `🎉 Sortear (${participantes.length})`}
+            </button>
+
+            {sorteando && (
+              <button
+                type="button"
+                onClick={completarTandaRestante}
+                style={{
+                  padding: "16px 18px",
+                  borderRadius: "16px",
+                  border: "1px solid rgba(251,191,36,0.45)",
+                  background: "#0f172a",
+                  color: "#fbbf24",
+                  fontWeight: 800,
+                  fontSize: "14px",
+                  cursor: "pointer",
+                }}
+              >
+                Ver ganador ahora
+              </button>
+            )}
+          </div>
+
+          {!sorteando && ganadores.length > 0 && (
+            <div
+              style={{
+                background: "rgba(251,191,36,0.12)",
+                border: "1px solid rgba(251,191,36,0.35)",
+                borderRadius: "16px",
+                padding: "16px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                <strong style={{ color: "#fbbf24", fontSize: "14px" }}>🏆 Ganador(es)</strong>
+                <button
+                  type="button"
+                  onClick={copiarWhatsApp}
+                  style={{
+                    background: "#0f172a",
+                    color: "#34d399",
+                    border: "1px solid rgba(255,255,255,0.15)",
+                    borderRadius: "8px",
+                    padding: "6px 12px",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {copiado ? "✅ Copiado" : "📋 Copiar WhatsApp"}
+                </button>
+              </div>
+
+              <ol style={{ margin: "10px 0 0", paddingLeft: "20px" }}>
+                {ganadores.map((g) => (
+                  <li key={g.id} style={{ marginBottom: "6px", fontSize: "15px" }}>
+                    <strong>{g.nombre || "Sin nombre"}</strong> —{" "}
+                    <span style={{ color: "#34d399", fontWeight: 700 }}>
+                      {g.clasificacion.toUpperCase()}
+                    </span>
+                    {g.dni ? ` · DNI ${g.dni}` : ""}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          {historial.length > 1 && (
+            <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+              <strong>Historial:</strong>{" "}
+              {historial
+                .slice(1)
+                .map((h) => `${h.ganadores.map((g) => g.nombre).join(", ")} (${h.hora})`)
+                .join(" · ")}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Clientes() {
   const [clientes, setClientes] = useState([]);
   const [ventas, setVentas] = useState([]);
@@ -248,12 +872,13 @@ export default function Clientes() {
 
   const [search, setSearch] = useState("");
   const [chipActivo, setChipActivo] = useState("todos");
-  const [filtroTablaPagoMes, setFiltroTablaPagoMes] = useState("todos"); // 👈 SOLO PARA LA TABLA
+  const [filtroTablaPagoMes, setFiltroTablaPagoMes] = useState("todos");
   const [filtroVendedor, setFiltroVendedor] = useState("");
   const [filtroQuincena, setFiltroQuincena] = useState("");
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [clientToEdit, setClientToEdit] = useState(null);
+  const [mostrarSorteo, setMostrarSorteo] = useState(false);
 
   const [limiteVisibles, setLimiteVisibles] = useState(12);
   const loaderRef = useRef(null);
@@ -419,7 +1044,6 @@ export default function Clientes() {
     return conteo;
   }, [clientesConCalculos]);
 
-  // Cobros del mes por quincena: excluye bloqueados y ventas pagadas
   const cobrosDelMes = useMemo(() => {
     if (!ventas.length) return [];
     const hoy = new Date();
@@ -429,9 +1053,7 @@ export default function Clientes() {
     const itemsCobro = [];
 
     clientesConCalculos.forEach((cliente) => {
-      if (esClienteBloqueado(cliente)) {
-        return;
-      }
+      if (esClienteBloqueado(cliente)) return;
 
       const claseCliente = normalizarClasificacion(cliente.clasificacion);
       const ventasPendientes = cliente.ventasDelCliente.filter((v) => !estaPagado(v));
@@ -533,8 +1155,6 @@ export default function Clientes() {
     [chipActivo]
   );
 
-  // Base de la tabla filtrada por búsqueda, chip de clase, vendedor y quincena
-  // (para calcular los contadores internos de PAGADOS ESTE MES / NO PAGADOS ESTE MES)
   const cobrosBaseTabla = useMemo(() => {
     const q = search.trim().toLowerCase();
 
@@ -569,7 +1189,6 @@ export default function Clientes() {
     };
   }, [cobrosBaseTabla]);
 
-  // Cobros finales mostrados en la tabla (aplicando filtro interno PAGADOS / NO PAGADOS ESTE MES)
   const cobrosFiltrados = useMemo(() => {
     return cobrosBaseTabla.filter((item) => {
       if (filtroTablaPagoMes === "pagados_mes") return item.pagoEsteMes;
@@ -588,7 +1207,6 @@ export default function Clientes() {
     [cobrosFiltrados]
   );
 
-  // Grilla inferior de clientes: NO depende de filtroTablaPagoMes
   const clientesFiltrados = useMemo(() => {
     const q = search.trim().toLowerCase();
 
@@ -769,6 +1387,15 @@ export default function Clientes() {
         />
 
         <button
+          type="button"
+          className={styles.btnVerTodos}
+          style={{ marginLeft: "10px", whiteSpace: "nowrap" }}
+          onClick={() => setMostrarSorteo(true)}
+        >
+          🎉 Sorteo
+        </button>
+
+        <button
           className={styles.addClientBtn}
           onClick={() => {
             setClientToEdit(null);
@@ -779,7 +1406,13 @@ export default function Clientes() {
         </button>
       </div>
 
-      {/* FILTER CHIPS GENERALES (CLASIFICACIÓN + BLOQUEADOS) */}
+      {mostrarSorteo && (
+        <ModalSorteoClientes
+          clientes={clientesConCalculos}
+          onClose={() => setMostrarSorteo(false)}
+        />
+      )}
+
       <div className={styles.chipsBar} role="tablist" aria-label="Clasificación de clientes">
         {CLASIFICACIONES.map((chip) => {
           const activo = chipActivo === chip.id;
@@ -849,7 +1482,6 @@ export default function Clientes() {
         )}
       </div>
 
-      {/* TABLA DE PENDIENTES A COBRAR (CON CHIPS INTERNOS DE PAGO ESTE MES) */}
       <section className={styles.vencidosContainer}>
         <div
           style={{
@@ -941,7 +1573,6 @@ export default function Clientes() {
         </div>
       </section>
 
-      {/* GRILLA INFERIOR DE TODOS LOS CLIENTES */}
       <div className={styles.grid}>
         {clientesPaginados.length > 0 ? (
           clientesPaginados.map((cli) => (
