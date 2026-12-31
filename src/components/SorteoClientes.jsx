@@ -74,7 +74,6 @@ function normalizarTelefonoWhatsApp(valor) {
   if (digitos.startsWith("0")) digitos = digitos.slice(1);
   if (digitos.startsWith("15")) digitos = digitos.slice(2);
 
-  // Si viene con característica + 15 en el medio (ej. 11 15 1234 5678)
   if (digitos.length === 12 && digitos.slice(2, 4) === "15") {
     digitos = digitos.slice(0, 2) + digitos.slice(4);
   }
@@ -102,8 +101,6 @@ export default function SorteoClientes({ clientes = [], onClose }) {
   const [mensajeParticipantes, setMensajeParticipantes] = useState(
     "¡Hola {nombre}! \u{1F973} Queríamos agradecerte por estar siempre al día con nosotros. Ese compromiso te abrió un lugar en el *sorteo exclusivo de Grupo Ferreira Hogar*.\n\n\u{1F3C6} *Estos son los premios:*\n\u{1F947} *1er premio:* Juego de 6 sillas Giula + mesa\n\u{1F948} *2do premio:* Juego de living 3 cuerpos\n\u{1F949} *3er premio:* Set de tereré\n\n¡Ojalá salga tu nombre! \u{1F389}"
   );
-  const [enviadosWhatsApp, setEnviadosWhatsApp] = useState(() => new Set());
-  const [indiceEnvioCola, setIndiceEnvioCola] = useState(0);
   const [telefonosCopiados, setTelefonosCopiados] = useState(false);
 
   const timerRef = useRef(null);
@@ -347,30 +344,6 @@ export default function SorteoClientes({ clientes = [], onClose }) {
     } catch {
       setCopiado(false);
     }
-  };
-
-  const abrirWhatsAppCliente = (cliente) => {
-    const primerNombre = (cliente.nombre || "cliente").split(" ")[0];
-    const texto = mensajeParticipantes.replace(/\{nombre\}/gi, primerNombre);
-    const url = `https://api.whatsapp.com/send?phone=${cliente.telWa}&text=${encodeURIComponent(texto)}`;
-    window.open(url, "_blank", "noopener,noreferrer");
-
-    setEnviadosWhatsApp((prev) => {
-      const nuevo = new Set(prev);
-      nuevo.add(cliente.id);
-      return nuevo;
-    });
-  };
-
-  const enviarSiguienteInvitacion = () => {
-    if (!participantesConTelefono.length) return;
-    const idx = Math.min(indiceEnvioCola, participantesConTelefono.length - 1);
-    const cliente = participantesConTelefono[idx];
-    abrirWhatsAppCliente(cliente);
-    setMostrarWhatsAppPanel(true);
-    setIndiceEnvioCola((prev) =>
-      prev + 1 < participantesConTelefono.length ? prev + 1 : 0
-    );
   };
 
   const copiarTelefonosParticipantes = async () => {
@@ -634,36 +607,23 @@ export default function SorteoClientes({ clientes = [], onClose }) {
             )}
           </div>
 
-          {/* Botón invitación exclusiva a los N números */}
+          {/* Exportación segura de participantes (sin abrir wa.me en serie) */}
           <button
             type="button"
             disabled={sorteando || participantesConTelefono.length === 0}
-            onClick={enviarSiguienteInvitacion}
-            className="w-full rounded-2xl border border-emerald-400/45 bg-emerald-500/20 px-5 py-3.5 text-sm font-extrabold text-emerald-300 transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-45"
+            onClick={() => setMostrarWhatsAppPanel((prev) => !prev)}
+            className="w-full rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-5 py-3 text-sm font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {participantesConTelefono.length > 0
-              ? `📲 Enviar invitación a los ${participantesConTelefono.length} números (${enviadosWhatsApp.size}/${participantesConTelefono.length} enviados)`
-              : "📲 Enviar invitación (0 números detectados)"}
+            {mostrarWhatsAppPanel
+              ? "Ocultar lista de participantes"
+              : `📋 Lista de ${participantesConTelefono.length} números (${participantesSinTelefono.length} sin tel)`}
           </button>
-
-          {participantesConTelefono.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setMostrarWhatsAppPanel((prev) => !prev)}
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10"
-            >
-              {mostrarWhatsAppPanel
-                ? "Ocultar lista de invitaciones"
-                : `Ver lista y editar mensaje (${participantesSinTelefono.length} sin tel)`}
-            </button>
-          )}
 
           {mostrarWhatsAppPanel && (
             <div className="space-y-3 rounded-2xl border border-emerald-400/30 bg-slate-900/90 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <strong className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                  Números extraídos · {enviadosWhatsApp.size}/
-                  {participantesConTelefono.length} enviados
+                  Números extraídos · {participantesConTelefono.length}
                 </strong>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -680,18 +640,6 @@ export default function SorteoClientes({ clientes = [], onClose }) {
                   >
                     ⬇️ CSV
                   </button>
-                  {enviadosWhatsApp.size > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEnviadosWhatsApp(new Set());
-                        setIndiceEnvioCola(0);
-                      }}
-                      className="rounded-lg border border-white/10 bg-transparent px-3 py-1.5 text-xs text-slate-400 transition hover:text-slate-200"
-                    >
-                      Reiniciar marcas
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -704,38 +652,21 @@ export default function SorteoClientes({ clientes = [], onClose }) {
               />
 
               <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                {participantesConTelefono.map((c) => {
-                  const yaEnviado = enviadosWhatsApp.has(c.id);
-                  return (
-                    <div
-                      key={c.id}
-                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${yaEnviado
-                          ? "border-emerald-500/30 bg-emerald-500/10"
-                          : "border-white/10 bg-slate-950"
-                        }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-bold text-white">
-                          {c.nombre || "Sin nombre"}
-                        </div>
-                        <div className="text-xs text-slate-400">
-                          +{c.telWa} · {c.clasificacion.toUpperCase()}
-                        </div>
+                {participantesConTelefono.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold text-white">
+                        {c.nombre || "Sin nombre"}
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => abrirWhatsAppCliente(c)}
-                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${yaEnviado
-                            ? "bg-emerald-900 text-emerald-200 hover:bg-emerald-800"
-                            : "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
-                          }`}
-                      >
-                        {yaEnviado ? "✅ Reenviar" : "Enviar"}
-                      </button>
+                      <div className="text-xs text-slate-400">
+                        +{c.telWa} · {c.clasificacion.toUpperCase()}
+                      </div>
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             </div>
           )}
