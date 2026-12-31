@@ -56,7 +56,7 @@ const parsearFechaCruda = (fechaObj) => {
     return isNaN(d.getTime()) ? null : d;
   }
   if (fechaObj instanceof Date) {
-    return isNaN(fechaObj.getTime()) ? null : fechaObj;
+    return isNaN(fechaObj.getTime()) ? null : d;
   }
   if (typeof fechaObj === "number") {
     const d = new Date(fechaObj);
@@ -242,7 +242,7 @@ const resolverQuincena = (cliente, venta, fechaVencimiento) => {
 };
 
 // ==========================================
-// SORTEO CON LLUVIA DE PAPELITOS + TELÓN
+// SORTEO CON LLUVIA DE PAPELITOS + TELÓN + WHATSAPP
 // ==========================================
 const CLASES_SORTEO = new Set(["excelente", "pagador"]);
 const DURACION_SORTEO_MS = 5000;
@@ -263,6 +263,48 @@ function indiceSeguroAleatorio(max) {
   return Math.floor(Math.random() * max);
 }
 
+function extraerTelefonoCrudo(cliente) {
+  if (!cliente || typeof cliente !== "object") return "";
+  const candidatos = [
+    cliente.telefono,
+    cliente.celular,
+    cliente.whatsapp,
+    cliente.tel,
+    cliente.telefonoMovil,
+    cliente.telefono_movil,
+    cliente.telefono1,
+    cliente.telContacto,
+    cliente.numero,
+    cliente.phone,
+    cliente.contacto?.telefono,
+    cliente.contacto?.celular,
+    cliente.contacto?.whatsapp,
+    cliente.datosContacto?.telefono,
+  ];
+  const encontrado = candidatos.find(
+    (v) => v !== undefined && v !== null && String(v).trim() !== ""
+  );
+  return encontrado ? String(encontrado).trim() : "";
+}
+
+function normalizarTelefonoWhatsApp(valor) {
+  let digitos = String(valor || "").replace(/\D/g, "");
+  if (!digitos) return "";
+
+  if (digitos.startsWith("549") && digitos.length >= 12) return digitos;
+  if (digitos.startsWith("54")) {
+    digitos = digitos.slice(2);
+  }
+  if (digitos.startsWith("0")) digitos = digitos.slice(1);
+  if (digitos.startsWith("15")) digitos = digitos.slice(2);
+
+  if (digitos.length === 12 && digitos.slice(2, 4) === "15") {
+    digitos = digitos.slice(0, 2) + digitos.slice(4);
+  }
+
+  return digitos.length >= 8 ? `549${digitos}` : "";
+}
+
 function ModalSorteoClientes({ clientes, onClose }) {
   const [filtroClase, setFiltroClase] = useState("todos");
   const [cantidadGanadores, setCantidadGanadores] = useState(1);
@@ -277,6 +319,15 @@ function ModalSorteoClientes({ clientes, onClose }) {
   const [totalTurnos, setTotalTurnos] = useState(0);
   const [lluviaActiva, setLluviaActiva] = useState(false);
   const [copiado, setCopiado] = useState(false);
+
+  const [mostrarWhatsAppPanel, setMostrarWhatsAppPanel] = useState(false);
+  const [mensajeParticipantes, setMensajeParticipantes] = useState(
+    "¡Hola {nombre}! \u{1F973} Queríamos agradecerte por estar siempre al día con nosotros. Ese compromiso te abrió un lugar en el *sorteo exclusivo de Grupo Ferreira Hogar*.\n\n\u{1F3C6} *Estos son los premios:*\n\u{1F947} *1er premio:* Juego de 6 sillas Giula + mesa\n\u{1F948} *2do premio:* Juego de living 3 cuerpos\n\u{1F949} *3er premio:* Set de tereré\n\n¡Ojalá salga tu nombre! \u{1F389}"
+  );
+
+  const [enviadosWhatsApp, setEnviadosWhatsApp] = useState(() => new Set());
+  const [indiceEnvioCola, setIndiceEnvioCola] = useState(0);
+  const [telefonosCopiados, setTelefonosCopiados] = useState(false);
 
   const timerRef = useRef(null);
   const telonTimerRef = useRef(null);
@@ -334,6 +385,21 @@ function ModalSorteoClientes({ clientes, onClose }) {
     if (filtroClase === "todos") return baseHabilitada;
     return baseHabilitada.filter((c) => c.clasificacion === filtroClase);
   }, [baseHabilitada, filtroClase]);
+
+  const { participantesConTelefono, participantesSinTelefono } = useMemo(() => {
+    const conTel = [];
+    const sinTel = [];
+    for (const c of participantes) {
+      const telCrudo = extraerTelefonoCrudo(c);
+      const telWa = normalizarTelefonoWhatsApp(telCrudo);
+      if (telWa) {
+        conTel.push({ ...c, telCrudo, telWa });
+      } else {
+        sinTel.push(c);
+      }
+    }
+    return { participantesConTelefono: conTel, participantesSinTelefono: sinTel };
+  }, [participantes]);
 
   const limpiarTimers = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -477,7 +543,7 @@ function ModalSorteoClientes({ clientes, onClose }) {
   const copiarWhatsApp = async () => {
     if (!ganadores.length) return;
     const texto = [
-      "🎉 *¡Sorteo Buenos Clientes — Grupo Ferreira Hogar!* 🎉",
+      "\u{1F389} *¡Sorteo Buenos Clientes — Grupo Ferreira Hogar!* \u{1F389}",
       "",
       ...ganadores.map((g, i) => `${i + 1}. *${g.nombre || "Cliente"}* (${g.clasificacion.toUpperCase()})`),
       "",
@@ -491,6 +557,62 @@ function ModalSorteoClientes({ clientes, onClose }) {
     } catch {
       setCopiado(false);
     }
+  };
+
+  const abrirWhatsAppCliente = (cliente) => {
+    const primerNombre = (cliente.nombre || "cliente").split(" ")[0];
+    const texto = mensajeParticipantes.replace(/\{nombre\}/gi, primerNombre);
+    const url = `https://api.whatsapp.com/send?phone=${cliente.telWa}&text=${encodeURIComponent(texto)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+
+    setEnviadosWhatsApp((prev) => {
+      const nuevo = new Set(prev);
+      nuevo.add(cliente.id);
+      return nuevo;
+    });
+  };
+
+  const enviarSiguienteInvitacion = () => {
+    if (!participantesConTelefono.length) return;
+    const idx = Math.min(indiceEnvioCola, participantesConTelefono.length - 1);
+    const cliente = participantesConTelefono[idx];
+    abrirWhatsAppCliente(cliente);
+    setMostrarWhatsAppPanel(true);
+    setIndiceEnvioCola((prev) =>
+      prev + 1 < participantesConTelefono.length ? prev + 1 : 0
+    );
+  };
+
+  const copiarTelefonosParticipantes = async () => {
+    const lista = participantesConTelefono.map((c) => `+${c.telWa}`).join("\n");
+    if (!lista) return;
+    try {
+      await navigator.clipboard.writeText(lista);
+      setTelefonosCopiados(true);
+      setTimeout(() => setTelefonosCopiados(false), 2000);
+    } catch {
+      setTelefonosCopiados(false);
+    }
+  };
+
+  const exportarCsvParticipantes = () => {
+    if (!participantesConTelefono.length) return;
+    const escapar = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const filas = [
+      ["id", "nombre", "clasificacion", "telefono_whatsapp"].map(escapar).join(","),
+      ...participantesConTelefono.map((c) =>
+        [c.id, c.nombre || "Sin nombre", c.clasificacion, `+${c.telWa}`]
+          .map(escapar)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([filas.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `participantes_sorteo_${filtroClase}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -564,7 +686,7 @@ function ModalSorteoClientes({ clientes, onClose }) {
       >
         <div>
           <h3 style={{ margin: 0, fontSize: "24px", color: "#fff" }}>
-            🎊 Sorteo de Buenos Clientes
+            Sorteo de Buenos Clientes
           </h3>
           <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#94a3b8" }}>
             Excelentes + Pagadores (excluye bloqueados) · 5s por ganador con telón secreto
@@ -663,8 +785,8 @@ function ModalSorteoClientes({ clientes, onClose }) {
             {sorteando
               ? nombreEnVivo || "Mezclando..."
               : ganadores.length > 0
-              ? ganadores[ganadores.length - 1]?.nombre || "Ganador"
-              : "Listo para sortear"}
+                ? ganadores[ganadores.length - 1]?.nombre || "Ganador"
+                : "Listo para sortear"}
           </div>
 
           {!sorteando && ganadores.length > 0 && (
@@ -692,7 +814,6 @@ function ModalSorteoClientes({ clientes, onClose }) {
               transition: "opacity 0.35s ease",
             }}
           >
-            <span style={{ fontSize: "40px" }}>🎭</span>
             <strong style={{ color: "#fde68a", fontSize: "16px", letterSpacing: "0.08em", textTransform: "uppercase" }}>
               Secreto hasta frenar
             </strong>
@@ -714,7 +835,10 @@ function ModalSorteoClientes({ clientes, onClose }) {
                 key={tab.id}
                 type="button"
                 disabled={sorteando}
-                onClick={() => setFiltroClase(tab.id)}
+                onClick={() => {
+                  setFiltroClase(tab.id);
+                  setIndiceEnvioCola(0);
+                }}
                 style={{
                   padding: "9px 14px",
                   borderRadius: "10px",
@@ -783,8 +907,8 @@ function ModalSorteoClientes({ clientes, onClose }) {
               }}
             >
               {sorteando
-                ? `🎊 Sorteo ${turnoActual}/${totalTurnos} (${segundosRestantes}s)...`
-                : `🎉 Sortear (${participantes.length})`}
+                ? `Sorteo ${turnoActual}/${totalTurnos} (${segundosRestantes}s)...`
+                : `Sortear (${participantes.length})`}
             </button>
 
             {sorteando && (
@@ -807,6 +931,216 @@ function ModalSorteoClientes({ clientes, onClose }) {
             )}
           </div>
 
+          {/* Botón invitación exclusiva a los N números */}
+          <button
+            type="button"
+            disabled={sorteando || participantesConTelefono.length === 0}
+            onClick={enviarSiguienteInvitacion}
+            style={{
+              padding: "13px 18px",
+              borderRadius: "14px",
+              border: "1px solid rgba(52,211,153,0.45)",
+              background: "rgba(16,185,129,0.18)",
+              color: "#6ee7b7",
+              fontWeight: 900,
+              fontSize: "14px",
+              cursor:
+                sorteando || participantesConTelefono.length === 0
+                  ? "not-allowed"
+                  : "pointer",
+              opacity: sorteando || participantesConTelefono.length === 0 ? 0.5 : 1,
+            }}
+          >
+            {participantesConTelefono.length > 0
+              ? `Enviar invitación a los ${participantesConTelefono.length} números (${enviadosWhatsApp.size}/${participantesConTelefono.length})`
+              : `Enviar invitación (0 números · ${participantesSinTelefono.length} sin tel)`}
+          </button>
+
+          {participantesConTelefono.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMostrarWhatsAppPanel((prev) => !prev)}
+              style={{
+                padding: "9px 14px",
+                borderRadius: "12px",
+                border: "1px solid rgba(255,255,255,0.14)",
+                background: "#0f172a",
+                color: "#cbd5e1",
+                fontWeight: 700,
+                fontSize: "12px",
+                cursor: "pointer",
+              }}
+            >
+              {mostrarWhatsAppPanel
+                ? "Ocultar lista de invitaciones"
+                : `Ver lista y editar mensaje (${participantesSinTelefono.length} sin tel)`}
+            </button>
+          )}
+
+          {mostrarWhatsAppPanel && (
+            <div
+              style={{
+                background: "#0f172a",
+                border: "1px solid rgba(52,211,153,0.3)",
+                borderRadius: "16px",
+                padding: "14px",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                  marginBottom: "8px",
+                }}
+              >
+                <strong style={{ color: "#6ee7b7", fontSize: "13px" }}>
+                  Cola exclusiva · {enviadosWhatsApp.size}/{participantesConTelefono.length} enviados
+                </strong>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={copiarTelefonosParticipantes}
+                    style={{
+                      background: "#020617",
+                      color: "#fbbf24",
+                      border: "1px solid rgba(255,255,255,0.15)",
+                      borderRadius: "8px",
+                      padding: "5px 10px",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {telefonosCopiados ? "Copiados" : "Copiar teléfonos"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportarCsvParticipantes}
+                    style={{
+                      background: "#020617",
+                      color: "#38bdf8",
+                      border: "1px solid rgba(255,255,255,0.15)",
+                      borderRadius: "8px",
+                      padding: "5px 10px",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    CSV
+                  </button>
+                  {enviadosWhatsApp.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnviadosWhatsApp(new Set());
+                        setIndiceEnvioCola(0);
+                      }}
+                      style={{
+                        background: "transparent",
+                        color: "#94a3b8",
+                        border: "1px solid rgba(255,255,255,0.12)",
+                        borderRadius: "8px",
+                        padding: "5px 10px",
+                        fontSize: "12px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Reiniciar marcas
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <textarea
+                rows={3}
+                value={mensajeParticipantes}
+                onChange={(e) => setMensajeParticipantes(e.target.value)}
+                placeholder="Usá {nombre} para insertar el primer nombre del cliente"
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(255,255,255,0.18)",
+                  background: "#020617",
+                  color: "#f8fafc",
+                  padding: "10px",
+                  fontSize: "13px",
+                  resize: "vertical",
+                  marginBottom: "10px",
+                }}
+              />
+
+              <div
+                style={{
+                  maxHeight: "220px",
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px",
+                }}
+              >
+                {participantesConTelefono.map((c) => {
+                  const yaEnviado = enviadosWhatsApp.has(c.id);
+                  return (
+                    <div
+                      key={c.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        padding: "8px 10px",
+                        borderRadius: "10px",
+                        background: yaEnviado ? "rgba(16,185,129,0.12)" : "#020617",
+                        border: "1px solid rgba(255,255,255,0.08)",
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: "13px",
+                            fontWeight: 700,
+                            color: "#fff",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {c.nombre || "Sin nombre"}
+                        </div>
+                        <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+                          +{c.telWa} · {c.clasificacion.toUpperCase()}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => abrirWhatsAppCliente(c)}
+                        style={{
+                          flexShrink: 0,
+                          background: yaEnviado ? "#065f46" : "#10b981",
+                          color: yaEnviado ? "#d1fae5" : "#020617",
+                          border: "none",
+                          borderRadius: "8px",
+                          padding: "6px 12px",
+                          fontSize: "12px",
+                          fontWeight: 800,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {yaEnviado ? "Reenviar" : "Enviar"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {!sorteando && ganadores.length > 0 && (
             <div
               style={{
@@ -817,7 +1151,7 @@ function ModalSorteoClientes({ clientes, onClose }) {
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                <strong style={{ color: "#fbbf24", fontSize: "14px" }}>🏆 Ganador(es)</strong>
+                <strong style={{ color: "#fbbf24", fontSize: "14px" }}>Ganador(es)</strong>
                 <button
                   type="button"
                   onClick={copiarWhatsApp}
@@ -832,7 +1166,7 @@ function ModalSorteoClientes({ clientes, onClose }) {
                     cursor: "pointer",
                   }}
                 >
-                  {copiado ? "✅ Copiado" : "📋 Copiar WhatsApp"}
+                  {copiado ? "Copiado" : "Copiar WhatsApp"}
                 </button>
               </div>
 
@@ -1313,7 +1647,7 @@ export default function Clientes() {
       <tr key={c.idFila} className={styles.vencidosRow}>
         <td>
           {clientesReclamadosHoy.includes(c.clienteId) ? (
-            <span className={styles.checked}>✅</span>
+            <span className={styles.checked}>OK</span>
           ) : null}
         </td>
         <td
@@ -1337,7 +1671,7 @@ export default function Clientes() {
                 display: "inline-block",
               }}
             >
-              ✅ Pago en el mes
+              Pago en el mes
             </span>
           )}
         </td>
@@ -1392,7 +1726,7 @@ export default function Clientes() {
           style={{ marginLeft: "10px", whiteSpace: "nowrap" }}
           onClick={() => setMostrarSorteo(true)}
         >
-          🎉 Sorteo
+          Sorteo
         </button>
 
         <button
@@ -1534,7 +1868,7 @@ export default function Clientes() {
               <table className={styles.vencidosTable}>
                 <thead>
                   <tr>
-                    <th className={styles.checkColumn}>✅</th>
+                    <th className={styles.checkColumn}>OK</th>
                     <th>Cliente</th>
                     <th>Clase</th>
                     <th>Venc.</th>
@@ -1558,7 +1892,7 @@ export default function Clientes() {
               <table className={styles.vencidosTable}>
                 <thead>
                   <tr>
-                    <th className={styles.checkColumn}>✅</th>
+                    <th className={styles.checkColumn}>OK</th>
                     <th>Cliente</th>
                     <th>Clase</th>
                     <th>Venc.</th>

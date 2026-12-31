@@ -32,6 +32,49 @@ function indiceSeguroAleatorio(max) {
   return Math.floor(Math.random() * max);
 }
 
+function extraerTelefonoCrudo(cliente) {
+  if (!cliente || typeof cliente !== "object") return "";
+  const candidatos = [
+    cliente.telefono,
+    cliente.celular,
+    cliente.whatsapp,
+    cliente.tel,
+    cliente.telefonoMovil,
+    cliente.telefono_movil,
+    cliente.telefono1,
+    cliente.telContacto,
+    cliente.numero,
+    cliente.phone,
+    cliente.contacto?.telefono,
+    cliente.contacto?.celular,
+    cliente.contacto?.whatsapp,
+    cliente.datosContacto?.telefono,
+  ];
+  const encontrado = candidatos.find(
+    (v) => v !== undefined && v !== null && String(v).trim() !== ""
+  );
+  return encontrado ? String(encontrado).trim() : "";
+}
+
+function normalizarTelefonoWhatsApp(valor) {
+  let digitos = String(valor || "").replace(/\D/g, "");
+  if (!digitos) return "";
+
+  if (digitos.startsWith("549") && digitos.length >= 12) return digitos;
+  if (digitos.startsWith("54")) {
+    digitos = digitos.slice(2);
+  }
+  if (digitos.startsWith("0")) digitos = digitos.slice(1);
+  if (digitos.startsWith("15")) digitos = digitos.slice(2);
+
+  // Si viene con característica + 15 en el medio (ej. 11 15 1234 5678)
+  if (digitos.length === 12 && digitos.slice(2, 4) === "15") {
+    digitos = digitos.slice(0, 2) + digitos.slice(4);
+  }
+
+  return digitos.length >= 8 ? `549${digitos}` : "";
+}
+
 export default function SorteoClientes({ clientes = [], onClose }) {
   const [cantidadGanadores, setCantidadGanadores] = useState(1);
   const [excluirConDeuda, setExcluirConDeuda] = useState(false);
@@ -46,6 +89,14 @@ export default function SorteoClientes({ clientes = [], onClose }) {
   const [totalTurnos, setTotalTurnos] = useState(0);
   const [lluviaActiva, setLluviaActiva] = useState(false);
   const [copiado, setCopiado] = useState(false);
+
+  const [mostrarWhatsAppPanel, setMostrarWhatsAppPanel] = useState(false);
+  const [mensajeParticipantes, setMensajeParticipantes] = useState(
+    "¡Hola {nombre}! 🎉 Ya estás participando del sorteo exclusivo de Grupo Ferreira Hogar. ¡Mucha suerte! 🍀"
+  );
+  const [enviadosWhatsApp, setEnviadosWhatsApp] = useState(() => new Set());
+  const [indiceEnvioCola, setIndiceEnvioCola] = useState(0);
+  const [telefonosCopiados, setTelefonosCopiados] = useState(false);
 
   const timerRef = useRef(null);
   const telonTimerRef = useRef(null);
@@ -108,6 +159,23 @@ export default function SorteoClientes({ clientes = [], onClose }) {
     if (filtroClase === "todos") return baseHabilitada;
     return baseHabilitada.filter((c) => c.clasificacion === filtroClase);
   }, [baseHabilitada, filtroClase]);
+
+  const { participantesConTelefono, participantesSinTelefono } = useMemo(() => {
+    const conTel = [];
+    const sinTel = [];
+
+    for (const c of participantes) {
+      const telCrudo = extraerTelefonoCrudo(c);
+      const telWa = normalizarTelefonoWhatsApp(telCrudo);
+      if (telWa) {
+        conTel.push({ ...c, telCrudo, telWa });
+      } else {
+        sinTel.push(c);
+      }
+    }
+
+    return { participantesConTelefono: conTel, participantesSinTelefono: sinTel };
+  }, [participantes]);
 
   const limpiarTimers = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -273,6 +341,62 @@ export default function SorteoClientes({ clientes = [], onClose }) {
     }
   };
 
+  const abrirWhatsAppCliente = (cliente) => {
+    const primerNombre = (cliente.nombre || "cliente").split(" ")[0];
+    const texto = mensajeParticipantes.replace(/\{nombre\}/gi, primerNombre);
+    const url = `https://wa.me/${cliente.telWa}?text=${encodeURIComponent(texto)}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+
+    setEnviadosWhatsApp((prev) => {
+      const nuevo = new Set(prev);
+      nuevo.add(cliente.id);
+      return nuevo;
+    });
+  };
+
+  const enviarSiguienteInvitacion = () => {
+    if (!participantesConTelefono.length) return;
+    const idx = Math.min(indiceEnvioCola, participantesConTelefono.length - 1);
+    const cliente = participantesConTelefono[idx];
+    abrirWhatsAppCliente(cliente);
+    setMostrarWhatsAppPanel(true);
+    setIndiceEnvioCola((prev) =>
+      prev + 1 < participantesConTelefono.length ? prev + 1 : 0
+    );
+  };
+
+  const copiarTelefonosParticipantes = async () => {
+    const lista = participantesConTelefono.map((c) => `+${c.telWa}`).join("\n");
+    if (!lista) return;
+    try {
+      await navigator.clipboard.writeText(lista);
+      setTelefonosCopiados(true);
+      setTimeout(() => setTelefonosCopiados(false), 2000);
+    } catch {
+      setTelefonosCopiados(false);
+    }
+  };
+
+  const exportarCsvParticipantes = () => {
+    if (!participantesConTelefono.length) return;
+    const escapar = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const filas = [
+      ["id", "nombre", "clasificacion", "telefono_whatsapp"].map(escapar).join(","),
+      ...participantesConTelefono.map((c) =>
+        [c.id, c.nombre || "Sin nombre", c.clasificacion, `+${c.telWa}`]
+          .map(escapar)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([filas.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `participantes_sorteo_${filtroClase}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <section className="relative overflow-hidden rounded-3xl border border-emerald-500/25 bg-slate-950 p-5 text-slate-100 shadow-2xl sm:p-7">
       <style>{`
@@ -424,7 +548,10 @@ export default function SorteoClientes({ clientes = [], onClose }) {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setFiltroClase(tab.id)}
+                  onClick={() => {
+                    setFiltroClase(tab.id);
+                    setIndiceEnvioCola(0);
+                  }}
                   disabled={sorteando}
                   className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                     activo
@@ -488,6 +615,114 @@ export default function SorteoClientes({ clientes = [], onClose }) {
               </button>
             )}
           </div>
+
+          {/* Botón principal de invitación a los N números */}
+          <button
+            type="button"
+            disabled={sorteando || participantesConTelefono.length === 0}
+            onClick={enviarSiguienteInvitacion}
+            className="w-full rounded-2xl border border-emerald-400/45 bg-emerald-500/20 px-5 py-3.5 text-sm font-extrabold text-emerald-300 transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {participantesConTelefono.length > 0
+              ? `📲 Enviar invitación a los ${participantesConTelefono.length} números (${enviadosWhatsApp.size}/${participantesConTelefono.length} enviados)`
+              : "📲 Enviar invitación (0 números detectados)"}
+          </button>
+
+          {participantesConTelefono.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMostrarWhatsAppPanel((prev) => !prev)}
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/10"
+            >
+              {mostrarWhatsAppPanel
+                ? "Ocultar lista de invitaciones"
+                : `Ver lista y editar mensaje (${participantesSinTelefono.length} sin tel)`}
+            </button>
+          )}
+
+          {mostrarWhatsAppPanel && (
+            <div className="space-y-3 rounded-2xl border border-emerald-400/30 bg-slate-900/90 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                  Números extraídos · {enviadosWhatsApp.size}/
+                  {participantesConTelefono.length} enviados
+                </strong>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={copiarTelefonosParticipantes}
+                    className="rounded-lg border border-white/15 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-slate-800"
+                  >
+                    {telefonosCopiados ? "✅ Copiados" : "📋 Copiar teléfonos"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportarCsvParticipantes}
+                    className="rounded-lg border border-white/15 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-slate-800"
+                  >
+                    ⬇️ CSV
+                  </button>
+                  {enviadosWhatsApp.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnviadosWhatsApp(new Set());
+                        setIndiceEnvioCola(0);
+                      }}
+                      className="rounded-lg border border-white/10 bg-transparent px-3 py-1.5 text-xs text-slate-400 transition hover:text-slate-200"
+                    >
+                      Reiniciar marcas
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <textarea
+                rows={3}
+                value={mensajeParticipantes}
+                onChange={(e) => setMensajeParticipantes(e.target.value)}
+                placeholder="Usá {nombre} para insertar el primer nombre del cliente"
+                className="w-full rounded-xl border border-white/15 bg-slate-950 p-3 text-sm text-slate-100 outline-none focus:border-emerald-400"
+              />
+
+              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                {participantesConTelefono.map((c) => {
+                  const yaEnviado = enviadosWhatsApp.has(c.id);
+                  return (
+                    <div
+                      key={c.id}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${
+                        yaEnviado
+                          ? "border-emerald-500/30 bg-emerald-500/10"
+                          : "border-white/10 bg-slate-950"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-white">
+                          {c.nombre || "Sin nombre"}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          +{c.telWa} · {c.clasificacion.toUpperCase()}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => abrirWhatsAppCliente(c)}
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                          yaEnviado
+                            ? "bg-emerald-900 text-emerald-200 hover:bg-emerald-800"
+                            : "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                        }`}
+                      >
+                        {yaEnviado ? "✅ Reenviar" : "Enviar"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Ganadores */}
           {!sorteando && ganadores.length > 0 && (
