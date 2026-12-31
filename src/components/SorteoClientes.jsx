@@ -32,6 +32,13 @@ function indiceSeguroAleatorio(max) {
   return Math.floor(Math.random() * max);
 }
 
+function enmascararDni(dni) {
+  const digitos = String(dni || "").replace(/\D/g, "");
+  if (!digitos) return "";
+  const ultimos3 = digitos.slice(-3).padStart(3, "0");
+  return `**.***.${ultimos3}`;
+}
+
 function extraerTelefonoCrudo(cliente) {
   if (!cliente || typeof cliente !== "object") return "";
   const candidatos = [
@@ -79,6 +86,7 @@ export default function SorteoClientes({ clientes = [], onClose }) {
   const [cantidadGanadores, setCantidadGanadores] = useState(1);
   const [excluirConDeuda, setExcluirConDeuda] = useState(false);
   const [filtroClase, setFiltroClase] = useState("todos"); // todos | excelente | pagador
+  const [ocultarContadores, setOcultarContadores] = useState(false);
   const [ganadores, setGanadores] = useState([]);
   const [historial, setHistorial] = useState([]);
   const [sorteando, setSorteando] = useState(false);
@@ -92,7 +100,7 @@ export default function SorteoClientes({ clientes = [], onClose }) {
 
   const [mostrarWhatsAppPanel, setMostrarWhatsAppPanel] = useState(false);
   const [mensajeParticipantes, setMensajeParticipantes] = useState(
-    "¡Hola {nombre}! 🎉 Ya estás participando del sorteo exclusivo de Grupo Ferreira Hogar. ¡Mucha suerte! 🍀"
+    "¡Hola {nombre}! \u{1F973} Queríamos agradecerte por estar siempre al día con nosotros. Ese compromiso te abrió un lugar en el *sorteo exclusivo de Grupo Ferreira Hogar*.\n\n\u{1F3C6} *Estos son los premios:*\n\u{1F947} *1er premio:* Juego de 6 sillas Giula + mesa\n\u{1F948} *2do premio:* Juego de living 3 cuerpos\n\u{1F949} *3er premio:* Set de tereré\n\n¡Ojalá salga tu nombre! \u{1F389}"
   );
   const [enviadosWhatsApp, setEnviadosWhatsApp] = useState(() => new Set());
   const [indiceEnvioCola, setIndiceEnvioCola] = useState(0);
@@ -320,12 +328,12 @@ export default function SorteoClientes({ clientes = [], onClose }) {
 
   const copiarMensajeWhatsApp = async () => {
     if (!ganadores.length) return;
-    const lineas = ganadores.map(
-      (g, i) =>
-        `${i + 1}. *${g.nombre || "Cliente"}* (${String(g.clasificacion || "").toUpperCase()})`
-    );
+    const lineas = ganadores.map((g, i) => {
+      const dniMasc = g.dni ? ` · DNI ${enmascararDni(g.dni)}` : "";
+      return `${i + 1}. *${g.nombre || "Cliente"}* (${String(g.clasificacion || "").toUpperCase()}${dniMasc})`;
+    });
     const texto = [
-      "🎉 *¡Sorteo Buenos Clientes — Grupo Ferreira Hogar!* 🎉",
+      "\u{1F389} *¡Sorteo Buenos Clientes — Grupo Ferreira Hogar!* \u{1F389}",
       "",
       ...lineas,
       "",
@@ -344,7 +352,7 @@ export default function SorteoClientes({ clientes = [], onClose }) {
   const abrirWhatsAppCliente = (cliente) => {
     const primerNombre = (cliente.nombre || "cliente").split(" ")[0];
     const texto = mensajeParticipantes.replace(/\{nombre\}/gi, primerNombre);
-    const url = `https://wa.me/${cliente.telWa}?text=${encodeURIComponent(texto)}`;
+    const url = `https://api.whatsapp.com/send?phone=${cliente.telWa}&text=${encodeURIComponent(texto)}`;
     window.open(url, "_blank", "noopener,noreferrer");
 
     setEnviadosWhatsApp((prev) => {
@@ -452,39 +460,51 @@ export default function SorteoClientes({ clientes = [], onClose }) {
           </p>
         </div>
 
-        {onClose && (
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={sorteando}
-            onClick={onClose}
-            className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => setOcultarContadores((prev) => !prev)}
+            className="rounded-xl border border-amber-400/35 bg-amber-400/10 px-4 py-2 text-sm font-semibold text-amber-300 transition hover:bg-amber-400/20"
           >
-            Cerrar
+            {ocultarContadores ? "Mostrar cantidades" : "Ocultar cantidades"}
           </button>
-        )}
+
+          {onClose && (
+            <button
+              type="button"
+              disabled={sorteando}
+              onClick={onClose}
+              className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Cerrar
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Chips de resumen */}
-      <div className="relative z-10 mt-5 grid grid-cols-3 gap-3">
-        <div className="rounded-2xl border border-white/10 bg-white/5 p-3">
-          <div className="text-xs text-slate-400">Habilitados</div>
-          <div className="mt-0.5 text-2xl font-extrabold text-white">
-            {conteoClases.total}
+      {/* Chips de resumen (ocultables para el sorteo) */}
+      {!ocultarContadores && !sorteando && (
+        <div className="relative z-10 mt-5 grid grid-cols-3 gap-3">
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-3">
+            <div className="text-xs text-slate-400">Habilitados</div>
+            <div className="mt-0.5 text-2xl font-extrabold text-white">
+              {conteoClases.total}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3">
+            <div className="text-xs text-emerald-200/80">Excelentes</div>
+            <div className="mt-0.5 text-2xl font-extrabold text-emerald-300">
+              {conteoClases.excelentes}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-amber-400/25 bg-amber-500/10 p-3">
+            <div className="text-xs text-amber-200/80">Pagadores</div>
+            <div className="mt-0.5 text-2xl font-extrabold text-amber-300">
+              {conteoClases.pagadores}
+            </div>
           </div>
         </div>
-        <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3">
-          <div className="text-xs text-emerald-200/80">Excelentes</div>
-          <div className="mt-0.5 text-2xl font-extrabold text-emerald-300">
-            {conteoClases.excelentes}
-          </div>
-        </div>
-        <div className="rounded-2xl border border-amber-400/25 bg-amber-500/10 p-3">
-          <div className="text-xs text-amber-200/80">Pagadores</div>
-          <div className="mt-0.5 text-2xl font-extrabold text-amber-300">
-            {conteoClases.pagadores}
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Cuerpo principal: Escenario + Controles */}
       <div className="relative z-10 mt-6 grid gap-7 lg:grid-cols-[360px_1fr] lg:items-center">
@@ -500,17 +520,17 @@ export default function SorteoClientes({ clientes = [], onClose }) {
             {sorteando
               ? nombreEnVivo || "Mezclando..."
               : ganadores.length > 0
-              ? ganadores[ganadores.length - 1]?.nombre || "Ganador"
-              : participantes.length > 0
-              ? "Listo para sortear"
-              : "Sin participantes"}
+                ? ganadores[ganadores.length - 1]?.nombre || "Ganador"
+                : participantes.length > 0
+                  ? "Listo para sortear"
+                  : "Sin participantes"}
           </div>
 
           {!sorteando && ganadores.length > 0 && (
             <div className="mt-3 text-xs font-bold uppercase tracking-wider text-emerald-300">
               {ganadores[ganadores.length - 1]?.clasificacion}
               {ganadores[ganadores.length - 1]?.dni
-                ? ` · DNI ${ganadores[ganadores.length - 1].dni}`
+                ? ` · DNI ${enmascararDni(ganadores[ganadores.length - 1].dni)}`
                 : ""}
             </div>
           )}
@@ -518,11 +538,10 @@ export default function SorteoClientes({ clientes = [], onClose }) {
           {/* Telón secreto al frenar */}
           <div
             aria-hidden={!telonActivo}
-            className={`absolute inset-0 flex flex-col items-center justify-center gap-2 border-2 border-amber-400 bg-gradient-to-b from-indigo-950 via-slate-950 to-slate-950 transition-opacity duration-300 ${
-              telonActivo
+            className={`absolute inset-0 flex flex-col items-center justify-center gap-2 border-2 border-amber-400 bg-gradient-to-b from-indigo-950 via-slate-950 to-slate-950 transition-opacity duration-300 ${telonActivo
                 ? "pointer-events-auto opacity-100"
                 : "pointer-events-none opacity-0"
-            }`}
+              }`}
           >
             <span className="text-4xl">🎭</span>
             <strong className="px-4 text-sm font-black uppercase tracking-[0.12em] text-amber-200">
@@ -553,11 +572,10 @@ export default function SorteoClientes({ clientes = [], onClose }) {
                     setIndiceEnvioCola(0);
                   }}
                   disabled={sorteando}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                    activo
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${activo
                       ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25"
                       : "border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
-                  }`}
+                    }`}
                 >
                   {tab.label}
                 </button>
@@ -616,7 +634,7 @@ export default function SorteoClientes({ clientes = [], onClose }) {
             )}
           </div>
 
-          {/* Botón principal de invitación a los N números */}
+          {/* Botón invitación exclusiva a los N números */}
           <button
             type="button"
             disabled={sorteando || participantesConTelefono.length === 0}
@@ -678,7 +696,7 @@ export default function SorteoClientes({ clientes = [], onClose }) {
               </div>
 
               <textarea
-                rows={3}
+                rows={4}
                 value={mensajeParticipantes}
                 onChange={(e) => setMensajeParticipantes(e.target.value)}
                 placeholder="Usá {nombre} para insertar el primer nombre del cliente"
@@ -691,11 +709,10 @@ export default function SorteoClientes({ clientes = [], onClose }) {
                   return (
                     <div
                       key={c.id}
-                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${
-                        yaEnviado
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${yaEnviado
                           ? "border-emerald-500/30 bg-emerald-500/10"
                           : "border-white/10 bg-slate-950"
-                      }`}
+                        }`}
                     >
                       <div className="min-w-0">
                         <div className="truncate text-sm font-bold text-white">
@@ -709,11 +726,10 @@ export default function SorteoClientes({ clientes = [], onClose }) {
                       <button
                         type="button"
                         onClick={() => abrirWhatsAppCliente(c)}
-                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
-                          yaEnviado
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${yaEnviado
                             ? "bg-emerald-900 text-emerald-200 hover:bg-emerald-800"
                             : "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
-                        }`}
+                          }`}
                       >
                         {yaEnviado ? "✅ Reenviar" : "Enviar"}
                       </button>
@@ -756,18 +772,17 @@ export default function SorteoClientes({ clientes = [], onClose }) {
                         </div>
                         {g.dni && (
                           <div className="text-xs text-slate-400">
-                            DNI {g.dni}
+                            DNI {enmascararDni(g.dni)}
                           </div>
                         )}
                       </div>
                     </div>
 
                     <span
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase ${
-                        g.clasificacion === "excelente"
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase ${g.clasificacion === "excelente"
                           ? "bg-emerald-500/20 text-emerald-300"
                           : "bg-amber-500/20 text-amber-300"
-                      }`}
+                        }`}
                     >
                       {g.clasificacion}
                     </span>

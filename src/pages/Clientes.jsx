@@ -263,6 +263,13 @@ function indiceSeguroAleatorio(max) {
   return Math.floor(Math.random() * max);
 }
 
+function enmascararDni(dni) {
+  const digitos = String(dni || "").replace(/\D/g, "");
+  if (!digitos) return "";
+  const ultimos3 = digitos.slice(-3).padStart(3, "0");
+  return `**.***.${ultimos3}`;
+}
+
 function extraerTelefonoCrudo(cliente) {
   if (!cliente || typeof cliente !== "object") return "";
   const candidatos = [
@@ -309,6 +316,7 @@ function ModalSorteoClientes({ clientes, onClose }) {
   const [filtroClase, setFiltroClase] = useState("todos");
   const [cantidadGanadores, setCantidadGanadores] = useState(1);
   const [excluirConDeuda, setExcluirConDeuda] = useState(false);
+  const [ocultarContadores, setOcultarContadores] = useState(false);
   const [ganadores, setGanadores] = useState([]);
   const [historial, setHistorial] = useState([]);
   const [sorteando, setSorteando] = useState(false);
@@ -545,7 +553,10 @@ function ModalSorteoClientes({ clientes, onClose }) {
     const texto = [
       "\u{1F389} *¡Sorteo Buenos Clientes — Grupo Ferreira Hogar!* \u{1F389}",
       "",
-      ...ganadores.map((g, i) => `${i + 1}. *${g.nombre || "Cliente"}* (${g.clasificacion.toUpperCase()})`),
+      ...ganadores.map((g, i) => {
+        const dniMasc = g.dni ? ` · DNI ${enmascararDni(g.dni)}` : "";
+        return `${i + 1}. *${g.nombre || "Cliente"}* (${g.clasificacion.toUpperCase()}${dniMasc})`;
+      }),
       "",
       "¡Gracias por confiar y pagar siempre al día!",
     ].join("\n");
@@ -693,49 +704,69 @@ function ModalSorteoClientes({ clientes, onClose }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={sorteando}
-          onClick={onClose}
-          style={{
-            background: "#1e293b",
-            color: "#f8fafc",
-            border: "1px solid rgba(255,255,255,0.2)",
-            borderRadius: "12px",
-            padding: "10px 18px",
-            cursor: sorteando ? "not-allowed" : "pointer",
-            fontWeight: 700,
-            opacity: sorteando ? 0.5 : 1,
-          }}
-        >
-          Cerrar (ESC)
-        </button>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={() => setOcultarContadores((prev) => !prev)}
+            style={{
+              background: "#0f172a",
+              color: "#fbbf24",
+              border: "1px solid rgba(251,191,36,0.35)",
+              borderRadius: "12px",
+              padding: "10px 16px",
+              cursor: "pointer",
+              fontWeight: 700,
+            }}
+          >
+            {ocultarContadores ? "Mostrar cantidades" : "Ocultar cantidades"}
+          </button>
+
+          <button
+            type="button"
+            disabled={sorteando}
+            onClick={onClose}
+            style={{
+              background: "#1e293b",
+              color: "#f8fafc",
+              border: "1px solid rgba(255,255,255,0.2)",
+              borderRadius: "12px",
+              padding: "10px 18px",
+              cursor: sorteando ? "not-allowed" : "pointer",
+              fontWeight: 700,
+              opacity: sorteando ? 0.5 : 1,
+            }}
+          >
+            Cerrar (ESC)
+          </button>
+        </div>
       </div>
 
       {/* Contadores */}
-      <div
-        style={{
-          position: "relative",
-          zIndex: 15,
-          display: "grid",
-          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-          gap: "12px",
-          marginTop: "18px",
-        }}
-      >
-        <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "16px", padding: "14px" }}>
-          <div style={{ fontSize: "12px", color: "#94a3b8" }}>Habilitados</div>
-          <div style={{ fontSize: "26px", fontWeight: 800, color: "#fff" }}>{conteo.total}</div>
+      {!ocultarContadores && !sorteando && (
+        <div
+          style={{
+            position: "relative",
+            zIndex: 15,
+            display: "grid",
+            gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+            gap: "12px",
+            marginTop: "18px",
+          }}
+        >
+          <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "16px", padding: "14px" }}>
+            <div style={{ fontSize: "12px", color: "#94a3b8" }}>Habilitados</div>
+            <div style={{ fontSize: "26px", fontWeight: 800, color: "#fff" }}>{conteo.total}</div>
+          </div>
+          <div style={{ background: "rgba(16,185,129,0.16)", border: "1px solid rgba(16,185,129,0.3)", borderRadius: "16px", padding: "14px" }}>
+            <div style={{ fontSize: "12px", color: "#6ee7b7" }}>Excelentes</div>
+            <div style={{ fontSize: "26px", fontWeight: 800, color: "#34d399" }}>{conteo.excelentes}</div>
+          </div>
+          <div style={{ background: "rgba(245,158,11,0.16)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: "16px", padding: "14px" }}>
+            <div style={{ fontSize: "12px", color: "#fcd34d" }}>Pagadores</div>
+            <div style={{ fontSize: "26px", fontWeight: 800, color: "#fbbf24" }}>{conteo.pagadores}</div>
+          </div>
         </div>
-        <div style={{ background: "rgba(16,185,129,0.16)", border: "1px solid rgba(16,185,129,0.3)", borderRadius: "16px", padding: "14px" }}>
-          <div style={{ fontSize: "12px", color: "#6ee7b7" }}>Excelentes</div>
-          <div style={{ fontSize: "26px", fontWeight: 800, color: "#34d399" }}>{conteo.excelentes}</div>
-        </div>
-        <div style={{ background: "rgba(245,158,11,0.16)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: "16px", padding: "14px" }}>
-          <div style={{ fontSize: "12px", color: "#fcd34d" }}>Pagadores</div>
-          <div style={{ fontSize: "26px", fontWeight: 800, color: "#fbbf24" }}>{conteo.pagadores}</div>
-        </div>
-      </div>
+      )}
 
       {/* Escenario + Controles */}
       <div
@@ -792,7 +823,9 @@ function ModalSorteoClientes({ clientes, onClose }) {
           {!sorteando && ganadores.length > 0 && (
             <div style={{ marginTop: "12px", fontSize: "13px", color: "#34d399", fontWeight: 700 }}>
               {String(ganadores[ganadores.length - 1]?.clasificacion || "").toUpperCase()}
-              {ganadores[ganadores.length - 1]?.dni ? ` · DNI ${ganadores[ganadores.length - 1].dni}` : ""}
+              {ganadores[ganadores.length - 1]?.dni
+                ? ` · DNI ${enmascararDni(ganadores[ganadores.length - 1].dni)}`
+                : ""}
             </div>
           )}
 
@@ -1177,7 +1210,7 @@ function ModalSorteoClientes({ clientes, onClose }) {
                     <span style={{ color: "#34d399", fontWeight: 700 }}>
                       {g.clasificacion.toUpperCase()}
                     </span>
-                    {g.dni ? ` · DNI ${g.dni}` : ""}
+                    {g.dni ? ` · DNI ${enmascararDni(g.dni)}` : ""}
                   </li>
                 ))}
               </ol>
